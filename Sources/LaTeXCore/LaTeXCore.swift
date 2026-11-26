@@ -125,9 +125,18 @@ public struct LaTeXCompletionProvider: Sendable {
         let prefixRange = NSRange(location: range.location + 1, length: offset - range.location - 1)
         let prefix = text.substring(with: prefixRange)
         guard prefix.utf16.allSatisfy(isLetter) else { return [] }
+        // A control symbol includes the next character, but at the position
+        // immediately after the backslash it is not part of the typed prefix.
+        let replacementRange: NSRange
+        if range.length > 1 && !isLetter(text.character(at: range.location + 1)) {
+            guard offset == range.location + 1 else { return [] }
+            replacementRange = NSRange(location: range.location, length: 1)
+        } else {
+            replacementRange = range
+        }
         return commands
             .filter { $0.name.hasPrefix(prefix) }
-            .map { LaTeXCompletion(label: "\\" + $0.name, replacementRange: range, insertedText: $0.insertedText) }
+            .map { LaTeXCompletion(label: "\\" + $0.name, replacementRange: replacementRange, insertedText: $0.insertedText) }
             .sorted { $0.label < $1.label }
     }
 }
@@ -217,9 +226,11 @@ private struct Scanner {
                 if command == "verb", let end = verbEnd(from: index) {
                     add(.literal, index, end, to: &result, protected: true)
                     index = end
-                } else if command == "begin", let end = literalEnvironmentEnd(from: index) {
-                    add(.literal, index, end, to: &result, protected: true)
-                    index = end
+                } else if command == "begin", let environment = literalEnvironment(from: index) {
+                    add(.groupDelimiter, environment.open, environment.open + 1, to: &result)
+                    add(.groupDelimiter, environment.bodyStart - 1, environment.bodyStart, to: &result)
+                    add(.literal, environment.bodyStart, environment.bodyEnd, to: &result, protected: true)
+                    index = environment.bodyEnd
                 } else if sectionCommands.contains(command),
                           let section = section(command: command, start: start, afterCommand: index) {
                     result.sections.append(section)
@@ -321,16 +332,17 @@ private struct Scanner {
         return position
     }
 
-    private func literalEnvironmentEnd(from afterCommand: Int) -> Int? {
+    private func literalEnvironment(from afterCommand: Int)
+        -> (open: Int, bodyStart: Int, bodyEnd: Int)? {
         let start = skipWhitespace(afterCommand)
         guard start < length, text.character(at: start) == 123,
               let group = group(at: start, open: 123, close: 125) else { return nil }
         let name = text.substring(with: group.content)
         guard literalEnvironments.contains(name) else { return nil }
         let closing = "\\end{\(name)}"
-        let search = NSRange(location: group.end, length: length - group.end)
-        let found = text.range(of: closing, options: [], range: search)
-        return found.location == NSNotFound ? length : NSMaxRange(found)
+        let found = text.range(of: closing, options: [], range: NSRange(location: group.end, length: length - group.end))
+        let closingRange = found.location == NSNotFound ? nil : found
+        return (start, group.end, closingRange?.location ?? length)
     }
 
     private func section(command: String, start: Int, afterCommand: Int) -> LaTeXSection? {
@@ -339,11 +351,11 @@ private struct Scanner {
         if starred { position += 1 }
         position = skipWhitespace(position)
         if position < length && text.character(at: position) == 91 {
-            guard let optional = group(at: position, open: 91, close: 93) else { return nil }
+            guard let optional = group(at: position, open: 91, close: 93, stopAtParagraph: true) else { return nil }
             position = skipWhitespace(optional.end)
         }
         guard position < length && text.character(at: position) == 123,
-              let title = group(at: position, open: 123, close: 125) else { return nil }
+              let title = group(at: position, open: 123, close: 125, stopAtParagraph: true) else { return nil }
         return LaTeXSection(command: command, title: text.substring(with: title.content),
                             range: NSRange(location: start, length: title.end - start),
                             titleRange: title.content, isStarred: starred)
@@ -357,21 +369,52 @@ private struct Scanner {
         return position
     }
 
-    private func group(at start: Int, open: unichar, close: unichar) -> (content: NSRange, end: Int)? {
+    private func group(at start: Int, open: unichar, close: unichar, stopAtParagraph: Bool = false)
+        -> (content: NSRange, end: Int)? {
         var position = start + 1
         var depth = 1
+        var sawLineBreak = false
         while position < length {
             let c = text.character(at: position)
             if c == 92 {
-                position += 1
-                if position < length { position += scalarWidth(at: position) }
+                let commandStart = position + 1
+                var commandEnd = commandStart
+                while commandEnd < length && isLetter(text.character(at: commandEnd)) { commandEnd += 1 }
+                if commandEnd > commandStart {
+                    let command = text.substring(with: NSRange(location: commandStart, length: commandEnd - commandStart))
+                    if stopAtParagraph && command == "par" { return nil }
+                    if command == "verb", let end = verbEnd(from: commandEnd) {
+                        position = end
+                        sawLineBreak = false
+                        continue
+                    }
+                    position = commandEnd
+                } else {
+                    position += 1
+                    if position < length { position += scalarWidth(at: position) }
+                }
+                sawLineBreak = false
                 continue
             }
             if c == 37 {
                 while position < length && text.character(at: position) != 10 && text.character(at: position) != 13 {
                     position += 1
                 }
+                // TeX removes the line ending after a comment.
+                if position < length {
+                    if text.character(at: position) == 13 && position + 1 < length && text.character(at: position + 1) == 10 {
+                        position += 1
+                    }
+                    position += 1
+                }
                 continue
+            }
+            if c == 10 || c == 13 {
+                if stopAtParagraph && sawLineBreak { return nil }
+                sawLineBreak = true
+                if c == 13 && position + 1 < length && text.character(at: position + 1) == 10 { position += 1 }
+            } else if c != 32 && c != 9 {
+                sawLineBreak = false
             }
             if c == open { depth += 1 }
             if c == close {

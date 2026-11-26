@@ -89,7 +89,7 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     #expect(outlines == 0)
     view.unmarkText()
     #expect(!view.hasMarkedText())
-    #expect(outlines > 0)
+    #expect(outlines == 0)
     #expect(view.string == "\\secé")
     #expect(reported == ["\\secé"])
 }
@@ -154,4 +154,158 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     #expect(suggestion.insertedText == "lamport")
     #expect(view.applyCompletion(suggestion, forSource: original))
     #expect(view.string == #"📚 \cite{knuth, lamport, texbook}"#)
+}
+
+
+@MainActor
+@Test func undoAndRedoTravelThroughTheResponderChain() throws {
+    _ = NSApplication.shared
+    let view = LaTeXTextView()
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+        styleMask: [.titled], backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    window.makeKeyAndOrderFront(nil)
+    window.makeFirstResponder(view)
+    defer { window.orderOut(nil) }
+
+    view.setSource("")
+    view.insertText("a", replacementRange: NSRange(location: 0, length: 0))
+    let undoItem = NSMenuItem(title: "Undo", action: #selector(LaTeXTextView.undo(_:)), keyEquivalent: "z")
+    let redoItem = NSMenuItem(title: "Redo", action: #selector(LaTeXTextView.redo(_:)), keyEquivalent: "Z")
+    #expect(view.validateMenuItem(undoItem))
+    #expect(!view.validateMenuItem(redoItem))
+    #expect(view.tryToPerform(undoItem.action!, with: undoItem))
+    #expect(view.string.isEmpty)
+    #expect(view.validateMenuItem(redoItem))
+    #expect(view.tryToPerform(redoItem.action!, with: redoItem))
+    #expect(view.string == "a")
+}
+
+@MainActor
+@Test func undoCompletionKeepsTextTypedBeforeIt() throws {
+    _ = NSApplication.shared
+    let view = LaTeXTextView()
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+        styleMask: [.titled], backing: .buffered, defer: false
+    )
+    window.contentView = view
+    view.setSource("")
+    view.insertText(#"\sec"#, replacementRange: NSRange(location: 0, length: 0))
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+    let choice = try #require(view.completions().first { $0.insertedText == #"\section"# })
+    #expect(view.applyCompletion(choice, forSource: #"\sec"#))
+    view.undo(nil)
+    #expect(view.string == #"\sec"#)
+    view.undo(nil)
+    #expect(view.string.isEmpty)
+}
+
+@MainActor
+@Test func outlineCallbacksOnlyReportChangesAndInitialSubscription() {
+    let view = LaTeXTextView()
+    view.setSource(#"\section{Intro}"#)
+    var reports = 0
+    view.onSectionsChanged = { _ in reports += 1 }
+    #expect(reports == 1)
+    view.refreshAnalysis()
+    #expect(reports == 1)
+    view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+    view.insertText(" text", replacementRange: view.selectedRange())
+    #expect(reports == 1)
+    view.setSource(#"\section{New}"#)
+    #expect(reports == 2)
+    view.onSectionsChanged = { _ in reports += 1 }
+    #expect(reports == 3)
+}
+
+
+@MainActor
+@Test func sourceCallbackMayReplaceTheDocument() {
+    let view = LaTeXTextView()
+    view.setSource(#"\section{Old}"#)
+    view.onSourceChanged = { _ in view.setSource("new") }
+    view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+    view.insertText("x", replacementRange: view.selectedRange())
+    #expect(view.string == "new")
+}
+
+@MainActor
+@Test func readOnlyEditorCannotUndoOrRedo() {
+    _ = NSApplication.shared
+    let view = LaTeXTextView()
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+        styleMask: [.titled], backing: .buffered, defer: false
+    )
+    window.contentView = view
+    view.insertText("a", replacementRange: NSRange(location: 0, length: 0))
+    view.isEditable = false
+    let undoItem = NSMenuItem(title: "Undo", action: #selector(LaTeXTextView.undo(_:)), keyEquivalent: "z")
+    #expect(!view.validateMenuItem(undoItem))
+    view.undo(nil)
+    #expect(view.string == "a")
+}
+
+@MainActor
+@Test func incrementalHighlightingMatchesFreshViews() throws {
+    let view = LaTeXTextView()
+    let source = #"😀 \section{Title}"# + "\nplain % comment\n" + #"\textbf{Text}"#
+    view.setSource(source)
+
+    func check() throws {
+        let fresh = LaTeXTextView()
+        fresh.colorForHighlight = view.colorForHighlight
+        fresh.highlightsEnabled = view.highlightsEnabled
+        fresh.setSource(view.string)
+        let currentLayout = try #require(view.layoutManager)
+        let expectedLayout = try #require(fresh.layoutManager)
+        for offset in 0..<view.string.utf16.count {
+            let actual = currentLayout.temporaryAttribute(.foregroundColor, atCharacterIndex: offset, effectiveRange: nil) as? NSColor
+            let expected = expectedLayout.temporaryAttribute(.foregroundColor, atCharacterIndex: offset, effectiveRange: nil) as? NSColor
+            #expect(actual == expected, "Offset \(offset) in \(view.string)")
+        }
+    }
+
+    func replace(_ range: NSRange, _ replacement: String) {
+        view.insertText(replacement, replacementRange: range)
+    }
+
+    try check()
+    replace(NSRange(location: 0, length: 0), "x")
+    try check()
+    let comment = (view.string as NSString).range(of: "%")
+    replace(comment, "")
+    try check()
+    let command = (view.string as NSString).range(of: #"\textbf"#)
+    replace(NSRange(location: command.location, length: 0), "% ")
+    try check()
+    replace(NSRange(location: command.location, length: 2), "")
+    try check()
+    let brace = (view.string as NSString).range(of: "{Title}")
+    replace(NSRange(location: brace.location + 1, length: 5), "😀")
+    try check()
+    view.colorForHighlight = { _ in .systemPink }
+    try check()
+    view.highlightsEnabled = false
+    try check()
+    view.highlightsEnabled = true
+    try check()
+}
+
+
+@MainActor
+@Test func explicitRefreshUpdatesMutablePalette() throws {
+    let view = LaTeXTextView()
+    var color = NSColor.systemRed
+    view.colorForHighlight = { _ in color }
+    view.setSource(#"\section{Title}"#)
+    let layout = try #require(view.layoutManager)
+    #expect(layout.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil) as? NSColor == .systemRed)
+    color = .systemBlue
+    view.refreshAnalysis()
+    #expect(layout.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil) as? NSColor == .systemBlue)
 }

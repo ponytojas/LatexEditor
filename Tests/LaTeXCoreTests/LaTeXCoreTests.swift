@@ -170,3 +170,61 @@ func completesUnfinishedEnvironmentNames(source: String) throws {
     let unknown = #"\custom{sec"#
     #expect(provider.completions(in: unknown, atUTF16Offset: unknown.utf16.count).isEmpty)
 }
+
+@Test(arguments: ["\n", "\r\n", " ", "{", "%", "😀"])
+func completionAfterBackslashPreservesFollowingCharacter(suffix: String) throws {
+    let source = "prefix \\" + suffix + "after"
+    let offset = "prefix \\".utf16.count
+    let completion = try #require(LaTeXCompletionProvider(commands: [LaTeXCommand(name: "section")])
+        .completions(in: source, atUTF16Offset: offset).first)
+    #expect(completion.replacementRange == NSRange(location: offset - 1, length: 1))
+    #expect((source as NSString).replacingCharacters(in: completion.replacementRange,
+                                                      with: completion.insertedText) == "prefix \\section" + suffix + "after")
+}
+
+@Test func sectionsHandleVerbatimDelimitersAndParagraphBoundaries() {
+    let source = """
+    \\section{Use \\verb|}| and \\verb*😀{😀 here}
+    \\section{Incomplete
+
+    Not part of the title}
+    \\section{Also incomplete \\par not a title}
+    \\section{Good
+    multiline}
+    \\section{Comments%
+    % comment line
+    continue}
+    """
+    let sections = LaTeXAnalyzer().analyze(source).sections
+    #expect(sections.map(\.title) == [
+        #"Use \verb|}| and \verb*😀{😀 here"#,
+        "Good\nmultiline",
+        "Comments%\n% comment line\ncontinue"
+    ])
+}
+
+@Test func literalEnvironmentHighlightsBoundariesAndProtectsOnlyItsBody() {
+    let source = "\\begin{verbatim}\n\\section{hidden}\n\\end{verbatim}\n\\section{visible}"
+    let analysis = LaTeXAnalyzer().analyze(source)
+    let text = source as NSString
+    let literals = analysis.highlights.filter { $0.kind == .literal }.map { text.substring(with: $0.range) }
+    let commands = analysis.highlights.filter { $0.kind == .command }.map { text.substring(with: $0.range) }
+    let delimiters = analysis.highlights.filter { $0.kind == .groupDelimiter }.map { text.substring(with: $0.range) }
+    #expect(literals == ["\n\\section{hidden}\n"])
+    #expect(commands == ["\\begin", "\\end", "\\section"])
+    #expect(delimiters == ["{", "}", "{", "}", "{", "}"])
+    #expect(analysis.sections.map(\.title) == ["visible"])
+    let offset = (source as NSString).range(of: "verbatim", options: .backwards).location + 4
+    #expect(LaTeXCompletionProvider().completions(in: source, atUTF16Offset: offset).map(\.label)
+        == ["verbatim", "verbatim*"])
+}
+
+@Test func unfinishedLiteralEnvironmentKeepsItsBodyProtected() {
+    let source = "\\begin{verbatim}\n\\ref{sec"
+    let analyzer = LaTeXAnalyzer().analyze(source)
+    #expect(analyzer.highlights.filter { $0.kind == .literal }.map {
+        (source as NSString).substring(with: $0.range)
+    } == ["\n\\ref{sec"])
+    #expect(LaTeXCompletionProvider(labels: ["sec:intro"])
+        .completions(in: source, atUTF16Offset: source.utf16.count).isEmpty)
+}
