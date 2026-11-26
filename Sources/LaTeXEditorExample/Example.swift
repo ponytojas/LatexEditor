@@ -65,6 +65,10 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
         ])
 
         editor.onSectionsChanged = { [weak self] in self?.updateOutline($0) }
+        editor.completionProvider = LaTeXCompletionProvider(
+            labels: ["sec:introduction", "eq:pythagoras"],
+            citationKeys: ["demoA", "demoB"]
+        )
         editor.setSource(Self.sample)
         window.isReleasedWhenClosed = false
         installMenu()
@@ -125,6 +129,7 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
     private func load(_ url: URL) {
         do {
             let source = try String(contentsOf: url, encoding: .utf8)
+            editor.completionProvider = LaTeXCompletionProvider()
             editor.setSource(source)
             window.title = "\(url.lastPathComponent) — LaTeX Editor Example"
             window.makeFirstResponder(editor)
@@ -180,17 +185,22 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
     \begin{document}
 
     % Use the Sections menu to jump to a heading.
-    \section{Introduction}
+    \section{Introduction}\label{sec:introduction}
     An equation with inline math: $E = mc^2$.
 
     \section{Try completion}
-    Place the caret after \sec and click Complete.
-    Try the same after the first letters of the environment name below.
+    % Place the caret after the first letters of a command or argument and click Complete.
 
-    \begin{equation}
+    \begin{equation}\label{eq:pythagoras}
     a^2 + b^2 = c^2
     \end{equation}
 
+    See equation~\ref{eq:pythagoras} and references~\cite{demoA,demoB}.
+
+    \begin{thebibliography}{9}
+    \bibitem{demoA} First example reference.
+    \bibitem{demoB} Second example reference.
+    \end{thebibliography}
     \end{document}
     """#
 }

@@ -130,3 +130,43 @@ func completesUnfinishedEnvironmentNames(source: String) throws {
         #expect(provider.completions(in: source, atUTF16Offset: source.utf16.count).isEmpty)
     }
 }
+
+@Test func completesHostProvidedLabelsAndCitations() throws {
+    let provider = LaTeXCompletionProvider(labels: ["sec:intro", "sec:method"], citationKeys: ["doe2020", "doe2021"])
+    let ref = #"😀 \eqref{sec:inOld}"#
+    let offset = #"😀 \eqref{sec:in"#.utf16.count
+    let suggestion = try #require(provider.completions(in: ref, atUTF16Offset: offset).first)
+    #expect(suggestion.insertedText == "sec:intro")
+    #expect((ref as NSString).replacingCharacters(in: suggestion.replacementRange, with: suggestion.insertedText)
+        == #"😀 \eqref{sec:intro}"#)
+
+    let cite = #"\parencite[see][p. 2]{smith, doeX, other}"#
+    let citeOffset = #"\parencite[see][p. 2]{smith, doe"#.utf16.count
+    let citations = provider.completions(in: cite, atUTF16Offset: citeOffset)
+    #expect(citations.map(\.label) == ["doe2020", "doe2021"])
+    let choice = try #require(citations.first)
+    #expect((cite as NSString).replacingCharacters(in: choice.replacementRange, with: choice.insertedText)
+        == #"\parencite[see][p. 2]{smith, doe2020, other}"#)
+}
+
+@Test func completesEmptyAndUnfinishedKeys() {
+    let provider = LaTeXCompletionProvider(labels: ["fig:one"], citationKeys: ["ref:a"])
+    let reference = #"\ref{"#
+    #expect(provider.completions(in: reference, atUTF16Offset: reference.utf16.count).map(\.label) == ["fig:one"])
+    let citation = #"\cite{first, "#
+    #expect(provider.completions(in: citation, atUTF16Offset: citation.utf16.count).map(\.label) == ["ref:a"])
+    #expect(LaTeXCompletionProvider().completions(in: reference, atUTF16Offset: reference.utf16.count).isEmpty)
+}
+
+@Test func keyCompletionSkipsCommentsAndLiteralText() {
+    let provider = LaTeXCompletionProvider(labels: ["sec:intro"], citationKeys: ["doe"])
+    for source in [#"% \ref{sec"#, #"\verb|\cite{do|"#, #"\begin{verbatim}\ref{sec"#] {
+        let offset = source.contains("sec") ? (source as NSString).range(of: "sec").location + 3
+            : (source as NSString).range(of: "do").location + 2
+        #expect(provider.completions(in: source, atUTF16Offset: offset).isEmpty)
+    }
+    let note = #"\cite[do]{other}"#
+    #expect(provider.completions(in: note, atUTF16Offset: #"\cite[do"#.utf16.count).isEmpty)
+    let unknown = #"\custom{sec"#
+    #expect(provider.completions(in: unknown, atUTF16Offset: unknown.utf16.count).isEmpty)
+}

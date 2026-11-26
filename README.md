@@ -32,6 +32,22 @@ The same provider completes names after `\begin{` and `\end{`. Pass
 own catalog. The suggested edit replaces only the name, preserving any existing
 braces. An empty catalog disables environment suggestions.
 
+Supply the labels and bibliography keys that the host has indexed to enable
+reference and citation completion:
+
+```swift
+let provider = LaTeXCompletionProvider(
+    labels: ["eq:pythagoras", "sec:introduction"],
+    citationKeys: ["demoA", "demoB"]
+)
+let citation = #"\cite{demoA, demoB}"#
+let caret = #"\cite{demoA, dem"#.utf16.count
+let citationSuggestions = provider.completions(in: citation, atUTF16Offset: caret)
+```
+
+Citation edits replace the key at the caret and preserve adjacent keys, commas,
+and whitespace. The package does not load project files or index bibliographies.
+
 Ranges and cursor offsets are measured in UTF-16 units. Use a result with the exact text snapshot passed to the API. Hosts own rendering, undo, persistence, and compilation.
 
 The core currently scans the whole document. It recognizes common LaTeX syntax and standard sectioning commands using lexical rules. Section titles retain LaTeX source syntax. Features that depend on macro expansion, custom category codes, or project-wide state require additional support.
@@ -63,6 +79,6 @@ swift run LaTeXEditorExample
 swift run LaTeXEditorExample /path/to/article.tex
 ```
 
-Open a UTF-8 file with ⌘O, jump to a heading from Sections, or place the caret after `\sec` or `\begin{equ` and click Complete. Edits in the example are in memory.
+Open a UTF-8 file with ⌘O or use the built-in sample. Jump to a heading from Sections, or place the caret in a command, environment name, reference label, or citation key and click Complete. The built-in sample supplies its own labels and citation keys. Edits in the example are in memory.
 
 Run `swift test` from the package root.

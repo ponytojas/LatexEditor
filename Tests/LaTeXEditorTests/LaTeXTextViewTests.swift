@@ -141,3 +141,17 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     undo.undo()
     #expect(view.string == original)
 }
+
+@MainActor
+@Test func citationCompletionPreservesNeighboringKeys() throws {
+    let view = LaTeXTextView()
+    view.completionProvider = LaTeXCompletionProvider(citationKeys: ["knuth", "lamport"])
+    let original = #"📚 \cite{knuth, lamWrong, texbook}"#
+    view.setSource(original)
+    view.setSelectedRange(NSRange(location: #"📚 \cite{knuth, lam"#.utf16.count, length: 0))
+
+    let suggestion = try #require(view.completions().first)
+    #expect(suggestion.insertedText == "lamport")
+    #expect(view.applyCompletion(suggestion, forSource: original))
+    #expect(view.string == #"📚 \cite{knuth, lamport, texbook}"#)
+}

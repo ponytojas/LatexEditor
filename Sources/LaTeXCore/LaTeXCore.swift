@@ -54,8 +54,10 @@ public struct LaTeXCompletion: Equatable, Sendable {
 public struct LaTeXCompletionProvider: Sendable {
     public static let defaultCommands: [LaTeXCommand] = [
         "begin", "end", "section", "subsection", "subsubsection", "paragraph",
-        "textbf", "textit", "emph", "label", "ref", "cite", "include", "input",
-        "documentclass", "usepackage", "item", "frac", "sqrt"
+        "textbf", "textit", "emph", "label", "ref", "pageref", "eqref", "autoref", "nameref",
+        "cref", "Cref", "vref", "Vref", "cite", "citep", "citet", "citealt", "citealp",
+        "citeauthor", "citeyear", "parencite", "textcite", "autocite", "footcite", "smartcite",
+        "supercite", "include", "input", "documentclass", "usepackage", "item", "frac", "sqrt"
     ].map { LaTeXCommand(name: $0) }
 
     /// Environment names used inside `\begin{...}` and `\end{...}`.
@@ -67,20 +69,40 @@ public struct LaTeXCompletionProvider: Sendable {
 
     public var commands: [LaTeXCommand]
     public var environments: [String]
+    /// Project labels offered for reference commands, supplied by the host.
+    public var labels: [String]
+    /// Bibliography keys offered for citation commands, supplied by the host.
+    public var citationKeys: [String]
 
     public init(commands: [LaTeXCommand] = Self.defaultCommands,
-                environments: [String] = Self.defaultEnvironments) {
+                environments: [String] = Self.defaultEnvironments,
+                labels: [String] = [],
+                citationKeys: [String] = []) {
         self.commands = commands
         self.environments = environments
+        self.labels = labels
+        self.citationKeys = citationKeys
     }
 
-    /// Returns command or environment-name edits at the cursor. Ranges refer to this source snapshot.
+    /// Returns command, environment, reference or citation edits at the cursor.
+    /// Ranges refer to the exact source snapshot supplied here.
     public func completions(in source: String, atUTF16Offset offset: Int) -> [LaTeXCompletion] {
         let text = source as NSString
         guard offset >= 0, offset <= text.length,
               Range(NSRange(location: offset, length: 0), in: source) != nil else { return [] }
 
         let result = Scanner(source).scan()
+        if let argument = result.symbolRanges.first(where: {
+            offset >= $0.range.location && offset <= NSMaxRange($0.range)
+        }) {
+            let range = argument.range
+            let prefix = text.substring(with: NSRange(location: range.location, length: offset - range.location))
+            let candidates = argument.kind == .reference ? labels : citationKeys
+            return candidates
+                .filter { $0.hasPrefix(prefix) }
+                .map { LaTeXCompletion(label: $0, replacementRange: range, insertedText: $0) }
+                .sorted { $0.label < $1.label }
+        }
         if let range = result.environmentRanges.first(where: {
             offset >= $0.location && offset <= NSMaxRange($0)
         }) {
@@ -114,12 +136,22 @@ private func isLetter(_ c: unichar) -> Bool {
     (65...90).contains(c) || (97...122).contains(c)
 }
 
+private enum SymbolKind {
+    case reference, citation
+}
+
+private struct SymbolRange {
+    let kind: SymbolKind
+    let range: NSRange
+}
+
 private struct ScanResult {
     var highlights: [LaTeXHighlight] = []
     var sections: [LaTeXSection] = []
     var protectedRanges: [NSRange] = []
     var commandRanges: [NSRange] = []
     var environmentRanges: [NSRange] = []
+    var symbolRanges: [SymbolRange] = []
 
     var analysis: LaTeXAnalysis {
         LaTeXAnalysis(highlights: highlights, sections: sections)
@@ -131,6 +163,13 @@ private struct Scanner {
     let length: Int
     private let sectionCommands: Set<String> = [
         "part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"
+    ]
+    private let referenceCommands: Set<String> = [
+        "ref", "pageref", "eqref", "autoref", "nameref", "cref", "Cref", "vref", "Vref"
+    ]
+    private let citationCommands: Set<String> = [
+        "cite", "citep", "citet", "citealt", "citealp", "citeauthor", "citeyear",
+        "parencite", "textcite", "autocite", "footcite", "smartcite", "supercite"
     ]
     private let literalEnvironments: Set<String> = ["verbatim", "verbatim*", "lstlisting", "minted"]
 
@@ -166,6 +205,11 @@ private struct Scanner {
                 let kind: LaTeXHighlight.Kind = ["(", ")", "[", "]"].contains(command) ? .mathDelimiter : .command
                 result.highlights.append(LaTeXHighlight(kind: kind, range: commandRange))
 
+                if referenceCommands.contains(command) {
+                    result.symbolRanges.append(contentsOf: symbolRanges(afterCommand: index, kind: .reference))
+                } else if citationCommands.contains(command) {
+                    result.symbolRanges.append(contentsOf: symbolRanges(afterCommand: index, kind: .citation))
+                }
                 if (command == "begin" || command == "end"),
                    let range = environmentNameRange(afterCommand: index) {
                     result.environmentRanges.append(range)
@@ -221,6 +265,38 @@ private struct Scanner {
             end += scalarWidth(at: end)
         }
         return NSRange(location: start, length: end - start)
+    }
+
+    /// Find key segments in the mandatory argument, including an unfinished group.
+    private func symbolRanges(afterCommand start: Int, kind: SymbolKind) -> [SymbolRange] {
+        var position = start
+        if position < length && text.character(at: position) == 42 { position += 1 }
+        position = skipWhitespace(position)
+        // Citation commands commonly accept a pre-note and a post-note.
+        if kind == .citation {
+            for _ in 0..<2 {
+                guard position < length && text.character(at: position) == 91 else { break }
+                guard let note = group(at: position, open: 91, close: 93) else { return [] }
+                position = skipWhitespace(note.end)
+            }
+        }
+        guard position < length && text.character(at: position) == 123 else { return [] }
+        position += 1
+        var ranges: [SymbolRange] = []
+        while true {
+            position = skipWhitespace(position)
+            let segmentStart = position
+            while position < length {
+                let c = text.character(at: position)
+                if [9, 10, 13, 32, 37, 44, 92, 123, 125].contains(Int(c)) { break }
+                position += scalarWidth(at: position)
+            }
+            ranges.append(SymbolRange(kind: kind, range: NSRange(location: segmentStart, length: position - segmentStart)))
+            position = skipWhitespace(position)
+            guard position < length && text.character(at: position) == 44 else { break }
+            position += 1
+        }
+        return ranges
     }
 
     private func verbEnd(from start: Int) -> Int? {
