@@ -27,6 +27,11 @@ if let suggestion = suggestions.first {
 }
 ```
 
+The same provider completes names after `\begin{` and `\end{`. Pass
+`LaTeXCompletionProvider(environments: ["equation", "theorem"])` to supply your
+own catalog. The suggested edit replaces only the name, preserving any existing
+braces. An empty catalog disables environment suggestions.
+
 Ranges and cursor offsets are measured in UTF-16 units. Use a result with the exact text snapshot passed to the API. Hosts own rendering, undo, persistence, and compilation.
 
 The core currently scans the whole document. It recognizes common LaTeX syntax and standard sectioning commands using lexical rules. Section titles retain LaTeX source syntax. Features that depend on macro expansion, custom category codes, or project-wide state require additional support.
@@ -47,7 +52,7 @@ func makeEditor() -> LaTeXTextView {
 }
 ```
 
-Embed the view as the document view of an `NSScrollView`. Use `onSectionsChanged` to update an outline and `onSourceChanged` to observe committed edits. Configure `colorForHighlight` and `completionProvider` to set the highlighting palette and command catalog. The host presents choices from `completions()` and applies a chosen edit with `applyCompletion(_:forSource:)`, passing the source snapshot used to present it.
+Embed the view as the document view of an `NSScrollView`. Use `onSectionsChanged` to update an outline and `onSourceChanged` to observe committed edits. Configure `colorForHighlight` and `completionProvider` to set the highlighting palette and completion catalogs. The host presents choices from `completions()` and applies a chosen edit with `applyCompletion(_:forSource:)`, passing the source snapshot used to present it.
 
 The view uses TextKit 1 temporary layout attributes for highlighting. Its analysis runs on the main actor over the full current snapshot. Each view has its own undo history. Calling `setSource(_:)` clears that history when replacing the snapshot. Host apps own their window, persistence, and completion UI.
 
@@ -58,6 +63,6 @@ swift run LaTeXEditorExample
 swift run LaTeXEditorExample /path/to/article.tex
 ```
 
-Open a UTF-8 file with ⌘O, jump to a heading from Sections, or place the caret after `\sec` and click Complete Command. Edits in the example are in memory.
+Open a UTF-8 file with ⌘O, jump to a heading from Sections, or place the caret after `\sec` or `\begin{equ` and click Complete. Edits in the example are in memory.
 
 Run `swift test` from the package root.

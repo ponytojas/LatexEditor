@@ -119,3 +119,25 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     #expect(!view.applyCompletion(choice, forSource: "e\u{301} \\sec"))
     #expect(view.string == source)
 }
+
+@MainActor
+@Test func environmentCompletionIsAnUndoableTextEdit() throws {
+    _ = NSApplication.shared
+    let view = LaTeXTextView()
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+        styleMask: [.titled], backing: .buffered, defer: false
+    )
+    window.contentView = view
+
+    let original = #"😀 \begin{equOld}"#
+    view.setSource(original)
+    view.setSelectedRange(NSRange(location: #"😀 \begin{equ"#.utf16.count, length: 0))
+    let suggestion = try #require(view.completions().first { $0.insertedText == "equation" })
+    #expect(view.applyCompletion(suggestion, forSource: original))
+    #expect(view.string == #"😀 \begin{equation}"#)
+
+    let undo = try #require(view.undoManager)
+    undo.undo()
+    #expect(view.string == original)
+}

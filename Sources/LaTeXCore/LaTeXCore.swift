@@ -58,19 +58,38 @@ public struct LaTeXCompletionProvider: Sendable {
         "documentclass", "usepackage", "item", "frac", "sqrt"
     ].map { LaTeXCommand(name: $0) }
 
-    public var commands: [LaTeXCommand]
+    /// Environment names used inside `\begin{...}` and `\end{...}`.
+    public static let defaultEnvironments: [String] = [
+        "document", "abstract", "equation", "equation*", "align", "align*", "gather", "gather*",
+        "figure", "figure*", "table", "table*", "tabular", "itemize", "enumerate", "description",
+        "theorem", "proof", "quote", "quotation", "center", "verbatim", "verbatim*"
+    ]
 
-    public init(commands: [LaTeXCommand] = Self.defaultCommands) {
+    public var commands: [LaTeXCommand]
+    public var environments: [String]
+
+    public init(commands: [LaTeXCommand] = Self.defaultCommands,
+                environments: [String] = Self.defaultEnvironments) {
         self.commands = commands
+        self.environments = environments
     }
 
-    /// Returns edits for the command at the cursor. Ranges refer to this source snapshot.
+    /// Returns command or environment-name edits at the cursor. Ranges refer to this source snapshot.
     public func completions(in source: String, atUTF16Offset offset: Int) -> [LaTeXCompletion] {
         let text = source as NSString
         guard offset >= 0, offset <= text.length,
               Range(NSRange(location: offset, length: 0), in: source) != nil else { return [] }
 
         let result = Scanner(source).scan()
+        if let range = result.environmentRanges.first(where: {
+            offset >= $0.location && offset <= NSMaxRange($0)
+        }) {
+            let prefix = text.substring(with: NSRange(location: range.location, length: offset - range.location))
+            return environments
+                .filter { $0.hasPrefix(prefix) }
+                .map { LaTeXCompletion(label: $0, replacementRange: range, insertedText: $0) }
+                .sorted { $0.label < $1.label }
+        }
         for range in result.protectedRanges {
             // The end of an unfinished comment or literal is still inside it.
             if offset > range.location && offset < NSMaxRange(range) { return [] }
@@ -100,6 +119,7 @@ private struct ScanResult {
     var sections: [LaTeXSection] = []
     var protectedRanges: [NSRange] = []
     var commandRanges: [NSRange] = []
+    var environmentRanges: [NSRange] = []
 
     var analysis: LaTeXAnalysis {
         LaTeXAnalysis(highlights: highlights, sections: sections)
@@ -146,6 +166,10 @@ private struct Scanner {
                 let kind: LaTeXHighlight.Kind = ["(", ")", "[", "]"].contains(command) ? .mathDelimiter : .command
                 result.highlights.append(LaTeXHighlight(kind: kind, range: commandRange))
 
+                if (command == "begin" || command == "end"),
+                   let range = environmentNameRange(afterCommand: index) {
+                    result.environmentRanges.append(range)
+                }
                 if command == "verb", let end = verbEnd(from: index) {
                     add(.literal, index, end, to: &result, protected: true)
                     index = end
@@ -182,6 +206,21 @@ private struct Scanner {
     private func scalarWidth(at position: Int) -> Int {
         // In a Swift string a high surrogate is always followed by a low surrogate.
         (0xD800...0xDBFF).contains(text.character(at: position)) ? 2 : 1
+    }
+
+    /// Return the name inside a begin/end group, including an unfinished group.
+    private func environmentNameRange(afterCommand: Int) -> NSRange? {
+        let open = skipWhitespace(afterCommand)
+        guard open < length, text.character(at: open) == 123 else { return nil }
+        let start = open + 1
+        var end = start
+        while end < length {
+            let character = text.character(at: end)
+            // Structural characters and whitespace end the name. The closing brace is not replaced.
+            if [9, 10, 13, 32, 37, 92, 123, 125].contains(Int(character)) { break }
+            end += scalarWidth(at: end)
+        }
+        return NSRange(location: start, length: end - start)
     }
 
     private func verbEnd(from start: Int) -> Int? {

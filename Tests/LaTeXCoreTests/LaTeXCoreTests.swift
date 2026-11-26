@@ -77,3 +77,56 @@ import Testing
     """
     #expect(LaTeXAnalyzer().analyze(source).sections.map(\.title) == ["Visible"])
 }
+
+@Test(arguments: [#"\begin{eq"#, #"\end{eq"#, #"\begin {eq"#])
+func completesUnfinishedEnvironmentNames(source: String) throws {
+    let provider = LaTeXCompletionProvider(environments: ["equation", "equation*", "figure"])
+    let suggestions = provider.completions(in: source, atUTF16Offset: source.utf16.count)
+    #expect(suggestions.map(\.label) == ["equation", "equation*"])
+    let completion = try #require(suggestions.first)
+    #expect((source as NSString).replacingCharacters(in: completion.replacementRange,
+                                                       with: completion.insertedText).hasSuffix("{equation"))
+}
+
+@Test func environmentCompletionReplacesWholeNameAtUnicodeOffset() throws {
+    let source = #"😀 \begin{equation*}"#
+    let offset = (#"😀 \begin{equ"# as NSString).length
+    let provider = LaTeXCompletionProvider(environments: ["equation", "equation*"])
+    let completion = try #require(provider.completions(in: source, atUTF16Offset: offset)
+        .first { $0.label == "equation" })
+    #expect((source as NSString).substring(with: completion.replacementRange) == "equation*")
+    #expect((source as NSString).replacingCharacters(in: completion.replacementRange,
+                                                     with: completion.insertedText) == #"😀 \begin{equation}"#)
+}
+
+@Test func emptyEnvironmentPrefixAndCustomNames() {
+    let provider = LaTeXCompletionProvider(commands: [], environments: ["custom-env", "equation"])
+    let source = #"\begin{}"#
+    let completions = provider.completions(in: source, atUTF16Offset: (#"\begin{"# as NSString).length)
+    #expect(completions.map(\.label) == ["custom-env", "equation"])
+    #expect(completions.allSatisfy { $0.replacementRange.length == 0 })
+}
+
+@Test func environmentCompletionAvoidsCommentsAndLiteralContents() {
+    let provider = LaTeXCompletionProvider(environments: ["equation", "verbatim"])
+    let sources = [
+        #"% \begin{eq"#,
+        #"\verb|\begin{eq|"#,
+        "\\begin{verbatim}\n\\begin{eq\n\\end{verbatim}"
+    ]
+    for source in sources {
+        let range = (source as NSString).range(of: #"\begin{eq"#)
+        #expect(provider.completions(in: source, atUTF16Offset: NSMaxRange(range)).isEmpty)
+    }
+
+    let opening = #"\begin{verbatim}"#
+    let offset = (#"\begin{verb"# as NSString).length
+    #expect(provider.completions(in: opening, atUTF16Offset: offset).map(\.label) == ["verbatim"])
+}
+
+@Test func environmentCompletionRequiresRealBeginOrEndCommand() {
+    let provider = LaTeXCompletionProvider(environments: ["equation"])
+    for source in [#"\other{eq"#, #"\\begin{eq"#, #"{eq"#] {
+        #expect(provider.completions(in: source, atUTF16Offset: source.utf16.count).isEmpty)
+    }
+}

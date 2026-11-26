@@ -30,7 +30,7 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let open = NSButton(title: "Open…", target: self, action: #selector(openFile))
-        let complete = NSButton(title: "Complete Command", target: self, action: #selector(showCompletions))
+        let complete = NSButton(title: "Complete", target: self, action: #selector(showCompletions))
         outline.target = self
         outline.action = #selector(jumpToSection)
 
@@ -184,7 +184,12 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
     An equation with inline math: $E = mc^2$.
 
     \section{Try completion}
-    Place the caret after \sec and click Complete Command.
+    Place the caret after \sec and click Complete.
+    Try the same after the first letters of the environment name below.
+
+    \begin{equation}
+    a^2 + b^2 = c^2
+    \end{equation}
 
     \end{document}
     """#
