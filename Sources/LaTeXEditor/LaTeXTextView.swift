@@ -15,21 +15,27 @@ public final class LaTeXTextView: NSTextView {
         }
     } {
         didSet {
-            highlightedSource = nil
+            highlightRenderer.invalidate()
             refreshAnalysis()
         }
     }
 
     public var highlightsEnabled = true {
         didSet {
-            highlightedSource = nil
+            highlightRenderer.invalidate()
             refreshAnalysis()
         }
     }
 
-    public var completionProvider = LaTeXCompletionProvider()
+    public var completionProvider = LaTeXCompletionProvider() {
+        didSet { cachedCompletions = nil }
+    }
 
-    /// Called when the section outline is refreshed. Ranges refer to the current string.
+    /// Delivered synchronously on subscription and when the outline changes, after committed
+    /// edits (including undo and redo) or source replacement. Ranges use UTF-16 offsets in
+    /// the delivered document snapshot. Composition defers delivery until it commits.
+    /// A callback may synchronously replace the source; capture the view weakly if needed
+    /// to avoid retaining it through this closure.
     public var onSectionsChanged: (([LaTeXSection]) -> Void)? {
         didSet {
             lastReportedSections = nil
@@ -37,7 +43,10 @@ public final class LaTeXTextView: NSTextView {
         }
     }
 
-    /// Called after a user edit or an accepted completion.
+    /// Delivered synchronously for changed, committed user edits, completions, undo and redo.
+    /// Marked text is deferred until commit; `setSource(_:)` does not call this closure.
+    /// The callback may synchronously replace the source. Capture the view weakly if needed
+    /// to avoid retaining it through this closure.
     public var onSourceChanged: ((String) -> Void)?
 
     private let editorUndoManager = UndoManager()
@@ -48,8 +57,9 @@ public final class LaTeXTextView: NSTextView {
     private var lastReportedSource = ""
     private var lastReportedSections: [LaTeXSection]?
     private var sourceRevision = 0
-    private var highlightedSource: NSString?
-    private var highlightedRanges: [LaTeXHighlight] = []
+    private let highlightRenderer = HighlightRenderer()
+    private var cachedAnalysis: (revision: Int, source: String, analysis: LaTeXAnalysis, codeUnits: [UInt16])?
+    private var cachedCompletions: (source: String, selection: NSRange, choices: [LaTeXCompletion])?
 
     @objc public func undo(_ sender: Any?) {
         guard isEditable else { return }
@@ -99,10 +109,13 @@ public final class LaTeXTextView: NSTextView {
     }
 
     /// Replace the displayed snapshot when opening or externally changing a document.
+    /// Clears this view's undo history and refreshes the outline without reporting a source edit.
     public func setSource(_ source: String) {
         sourceRevision += 1
+        cachedAnalysis = nil
+        cachedCompletions = nil
         editorUndoManager.removeAllActions()
-        highlightedSource = nil
+        highlightRenderer.invalidate()
         string = source
         lastReportedSource = source
         refreshAnalysis()
@@ -110,17 +123,19 @@ public final class LaTeXTextView: NSTextView {
 
     public override func didChangeText() {
         super.didChangeText()
-        sourceRevision += 1
-        let revision = sourceRevision
-        let source = string
-        reportCommittedSource(source)
-        if revision == sourceRevision { refreshAnalysis(source) }
+        processTextChange()
     }
 
     public override func unmarkText() {
         super.unmarkText()
-        highlightedSource = nil
+        highlightRenderer.invalidate()
+        processTextChange()
+    }
+
+    private func processTextChange() {
         sourceRevision += 1
+        cachedAnalysis = nil
+        cachedCompletions = nil
         let revision = sourceRevision
         let source = string
         reportCommittedSource(source)
@@ -128,124 +143,60 @@ public final class LaTeXTextView: NSTextView {
     }
 
     private func reportCommittedSource(_ source: String) {
-        guard !hasMarkedText(), !source.utf16.elementsEqual(lastReportedSource.utf16) else { return }
+        guard !hasMarkedText(), !sameSnapshot(source, lastReportedSource) else { return }
         lastReportedSource = source
         onSourceChanged?(source)
     }
 
     /// During marked-text input, analysis waits until the input method commits it.
     public func refreshAnalysis() {
-        highlightedSource = nil
+        highlightRenderer.invalidate()
         refreshAnalysis(string)
     }
 
     private func refreshAnalysis(_ source: String) {
         guard !hasMarkedText() else { return }
-        let analysis = analyzer.analyze(source)
-        updateHighlighting(source, highlights: analysis.highlights)
+        let analysis: LaTeXAnalysis
+        let codeUnits: [UInt16]
+        if let cachedAnalysis, cachedAnalysis.revision == sourceRevision,
+           sameSnapshot(cachedAnalysis.source, source) {
+            analysis = cachedAnalysis.analysis
+            codeUnits = cachedAnalysis.codeUnits
+        } else {
+            let result = analyzer.analyzeForRendering(source)
+            analysis = result.analysis
+            codeUnits = result.codeUnits
+            cachedAnalysis = (sourceRevision, source, analysis, codeUnits)
+        }
+        if let layoutManager {
+            highlightRenderer.update(codeUnits, highlights: analysis.highlights, layoutManager: layoutManager,
+                                     highlightsEnabled: highlightsEnabled, colorForHighlight: colorForHighlight)
+        }
         if analysis.sections != lastReportedSections {
             lastReportedSections = analysis.sections
             onSectionsChanged?(analysis.sections)
         }
     }
 
-    /// Update only attributes that may have changed. TextKit shifts temporary attributes
-    /// as the text storage is edited, so unchanged spans on either side can be retained.
-    private func updateHighlighting(_ source: String, highlights: [LaTeXHighlight]) {
-        guard let layoutManager else { return }
-        let text = source as NSString
-        let fullRange = NSRange(location: 0, length: text.length)
-        guard let previous = highlightedSource else {
-            layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: fullRange)
-            if highlightsEnabled {
-                for highlight in highlights {
-                    if let color = colorForHighlight(highlight.kind) {
-                        layoutManager.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: highlight.range)
-                    }
-                }
-            }
-            highlightedSource = text
-            highlightedRanges = highlights
-            return
-        }
-
-        var prefix = 0
-        while prefix < previous.length && prefix < text.length &&
-                previous.character(at: prefix) == text.character(at: prefix) {
-            prefix += 1
-        }
-        var oldEnd = previous.length
-        var newEnd = text.length
-        while oldEnd > prefix && newEnd > prefix &&
-                previous.character(at: oldEnd - 1) == text.character(at: newEnd - 1) {
-            oldEnd -= 1
-            newEnd -= 1
-        }
-        if prefix == previous.length && prefix == text.length { return }
-
-        // Include an adjacent character because insertion can inherit its attributes.
-        var start = max(0, prefix - 1)
-        var end = min(text.length, newEnd + 1)
-        let delta = newEnd - oldEnd
-        var first = 0
-        while first < highlightedRanges.count && first < highlights.count {
-            let old = highlightedRanges[first]
-            let new = highlights[first]
-            guard NSMaxRange(old.range) <= prefix, old == new else { break }
-            first += 1
-        }
-        var oldLast = highlightedRanges.count
-        var newLast = highlights.count
-        while oldLast > first && newLast > first {
-            let old = highlightedRanges[oldLast - 1]
-            let new = highlights[newLast - 1]
-            guard old.range.location >= oldEnd,
-                  old.kind == new.kind,
-                  old.range.location + delta == new.range.location,
-                  old.range.length == new.range.length else { break }
-            oldLast -= 1
-            newLast -= 1
-        }
-
-        func mapped(_ offset: Int) -> Int {
-            if offset <= prefix { return offset }
-            if offset >= oldEnd { return offset + delta }
-            return newEnd
-        }
-        for highlight in highlightedRanges[first..<oldLast] {
-            start = min(start, mapped(highlight.range.location))
-            end = max(end, mapped(NSMaxRange(highlight.range)))
-        }
-        for highlight in highlights[first..<newLast] {
-            start = min(start, highlight.range.location)
-            end = max(end, NSMaxRange(highlight.range))
-        }
-        start = max(0, min(start, text.length))
-        end = max(start, min(end, text.length))
-        let affected = NSRange(location: start, length: end - start)
-        layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: affected)
-        if highlightsEnabled && affected.length > 0 {
-            for highlight in highlights {
-                let range = NSIntersectionRange(highlight.range, affected)
-                if range.length > 0, let color = colorForHighlight(highlight.kind) {
-                    layoutManager.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: range)
-                }
-            }
-        }
-        highlightedSource = text
-        highlightedRanges = highlights
-    }
-
     /// Compute choices for an insertion point. The host decides how to show them.
     public func completions() -> [LaTeXCompletion] {
-        guard isEditable, !hasMarkedText(), selectedRange().length == 0 else { return [] }
-        return completionProvider.completions(in: string, atUTF16Offset: selectedRange().location)
+        let selection = selectedRange()
+        guard isEditable, !hasMarkedText(), selection.length == 0 else { return [] }
+        let source = string
+        if let cachedCompletions, cachedCompletions.selection == selection,
+           sameSnapshot(cachedCompletions.source, source) {
+            return cachedCompletions.choices
+        }
+        let choices = completionProvider.completions(in: source, atUTF16Offset: selection.location)
+        cachedCompletions = (source, selection, choices)
+        return choices
     }
 
-    /// Apply a choice only if the source and insertion point still match its snapshot.
+    /// Apply a choice only if the source, insertion point and current provider still match.
+    /// Pass the exact UTF-16 snapshot used to obtain the choice; stale choices are rejected.
     @discardableResult
     public func applyCompletion(_ completion: LaTeXCompletion, forSource source: String) -> Bool {
-        guard isEditable, !hasMarkedText(), string.utf16.elementsEqual(source.utf16),
+        guard isEditable, !hasMarkedText(), sameSnapshot(string, source),
               completions().contains(completion)
         else { return false }
         let expected = (source as NSString).replacingCharacters(
@@ -254,6 +205,13 @@ public final class LaTeXTextView: NSTextView {
         breakUndoCoalescing()
         insertText(completion.insertedText, replacementRange: completion.replacementRange)
         breakUndoCoalescing()
-        return string.utf16.elementsEqual(expected.utf16)
+        return sameSnapshot(string, expected)
     }
+}
+
+// Literal comparison distinguishes canonically equivalent UTF-16 snapshots.
+private func sameSnapshot(_ lhs: String, _ rhs: String) -> Bool {
+    let left = lhs as NSString
+    let right = rhs as NSString
+    return left.length == right.length && left.compare(rhs, options: .literal) == .orderedSame
 }

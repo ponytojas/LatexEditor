@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import LaTeXCore
+import LaTeXCore
 
 @Test func highlightsUnicodeAndEscapes() throws {
     let source = "😀 \\% plain % comentario\r\n\\section{Título}"
@@ -227,4 +227,36 @@ func completionAfterBackslashPreservesFollowingCharacter(suffix: String) throws 
     } == ["\n\\ref{sec"])
     #expect(LaTeXCompletionProvider(labels: ["sec:intro"])
         .completions(in: source, atUTF16Offset: source.utf16.count).isEmpty)
+}
+
+
+@Test func argumentRecognitionDoesNotDependOnCommandSuggestions() {
+    let provider = LaTeXCompletionProvider(commands: [], labels: ["sec:one"], citationKeys: ["key"])
+    for (source, expected) in [(#"\Cref{sec"#, "sec:one"), (#"\cite{ke"#, "key")] {
+        #expect(provider.completions(in: source, atUTF16Offset: source.utf16.count).map(\.label) == [expected])
+    }
+    let wrongCase = #"\Cite{ke"#
+    #expect(provider.completions(in: wrongCase, atUTF16Offset: wrongCase.utf16.count).isEmpty)
+}
+
+@Test func combiningMarksAndCRLFKeepSnapshotRanges() throws {
+    let source = "😀 % comment\r\n\\section{Cafe\u{301}}\r\n\\ref{sec"
+    let section = try #require(LaTeXAnalyzer().analyze(source).sections.first)
+    #expect((source as NSString).substring(with: section.titleRange) == "Cafe\u{301}")
+    let suggestion = try #require(LaTeXCompletionProvider(commands: [], labels: ["sec:one"])
+        .completions(in: source, atUTF16Offset: source.utf16.count).first)
+    #expect((source as NSString).substring(with: suggestion.replacementRange) == "sec")
+}
+
+
+@Test func literalClosingMarkerPreservesFoundationSearchBoundaries() {
+    let source = "\\begin{verbatim}😀\\end{verbatim}\u{301} still literal\\end{verbatim}\n\\section{Visible}"
+    let result = LaTeXAnalyzer().analyze(source)
+    let literal = result.highlights.filter { $0.kind == .literal }
+    #expect(literal.count == 1)
+    #expect((source as NSString).substring(with: literal[0].range) == "😀\\end{verbatim}\u{301} still literal")
+    #expect(result.sections.map(\.title) == ["Visible"])
+    let unfinished = "\\begin{verbatim}😀\\end{verbatim}\u{301}"
+    #expect(LaTeXAnalyzer().analyze(unfinished).highlights.last?.range ==
+        NSRange(location: "\\begin{verbatim}".utf16.count, length: "😀\\end{verbatim}\u{301}".utf16.count))
 }

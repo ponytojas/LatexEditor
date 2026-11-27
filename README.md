@@ -81,4 +81,13 @@ swift run LaTeXEditorExample /path/to/article.tex
 
 Open a UTF-8 file with ⌘O or use the built-in sample. Jump to a heading from Sections, or place the caret in a command, environment name, reference label, or citation key and click Complete. The built-in sample supplies its own labels and citation keys. Edits in the example are in memory.
 
-Run `swift test` from the package root.
+## Development
+
+Run `swift test` from the package root. The independent smoke client exercises the public core API using ordinary imports.
+
+```sh
+swift run --package-path Tests/Consumer Consumer
+swift build -c release --product LaTeXEditorExample
+```
+
+See [Editor benchmark](Benchmarks/README.md) for repeatable release measurements.

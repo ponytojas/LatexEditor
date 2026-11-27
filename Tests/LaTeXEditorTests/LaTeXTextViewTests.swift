@@ -1,7 +1,7 @@
 import AppKit
 import Testing
 import LaTeXCore
-@testable import LaTeXEditor
+import LaTeXEditor
 
 @MainActor
 @Test func highlightingKeepsTextAndSelection() throws {
@@ -308,4 +308,101 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     color = .systemBlue
     view.refreshAnalysis()
     #expect(layout.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil) as? NSColor == .systemBlue)
+}
+
+@MainActor
+@Test func reentrantSourceReplacementReportsOnlyReplacementOutline() {
+    let view = LaTeXTextView()
+    view.setSource(#"\section{Old}"#)
+    var outlines: [[String]] = []
+    view.onSectionsChanged = { outlines.append($0.map(\.title)) }
+    view.onSourceChanged = { [weak view] _ in view?.setSource(#"\section{Replacement}"#) }
+    view.insertText(#"\section{Stale}"#, replacementRange: NSRange(location: 0, length: view.string.utf16.count))
+    #expect(outlines == [["Old"], ["Replacement"]])
+}
+
+@MainActor
+@Test func refreshRecognizesDirectSourceChangesAndResubscription() {
+    let view = LaTeXTextView()
+    view.setSource(#"\section{First}"#)
+    view.string = #"\section{Second}"#
+    var titles: [String] = []
+    view.onSectionsChanged = { titles = $0.map(\.title) }
+    #expect(titles == ["Second"])
+    view.string = #"\section{Third}"#
+    view.refreshAnalysis()
+    #expect(titles == ["Third"])
+}
+
+@MainActor
+@Test func presentedCompletionsFollowProviderSelectionAndDirectSourceChanges() throws {
+    let view = LaTeXTextView()
+    view.completionProvider.citationKeys = ["alpha"]
+    let source = #"\cite{a}"#
+    view.setSource(source)
+    view.setSelectedRange(NSRange(location: #"\cite{a"#.utf16.count, length: 0))
+    let old = try #require(view.completions().first)
+    view.completionProvider.citationKeys = ["another"]
+    #expect(!view.applyCompletion(old, forSource: source))
+    #expect(view.completions().map(\.insertedText) == ["another"])
+
+    let current = try #require(view.completions().first)
+    view.setSelectedRange(NSRange(location: 0, length: 0))
+    #expect(!view.applyCompletion(current, forSource: source))
+    view.setSelectedRange(NSRange(location: #"\cite{a"#.utf16.count, length: 0))
+    view.string = #"\cite{z}"#
+    #expect(!view.applyCompletion(current, forSource: source))
+    #expect(view.completions().isEmpty)
+}
+
+@MainActor
+@Test func completionCanBeAppliedWithoutPresentingChoicesOnThatView() throws {
+    let source = #"\sec"#
+    let choice = try #require(LaTeXCompletionProvider().completions(in: source, atUTF16Offset: source.utf16.count).first { $0.insertedText == #"\section"# })
+    let view = LaTeXTextView()
+    view.setSource(source)
+    view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
+    #expect(view.applyCompletion(choice, forSource: source))
+    #expect(view.string == #"\section"#)
+}
+
+@MainActor
+@Test func completionRejectsReorderedCombiningMarksAtSameUTF16Length() throws {
+    let view = LaTeXTextView()
+    let source = "a\u{301}\u{327} \\sec"
+    let reordered = "a\u{327}\u{301} \\sec"
+    #expect(source == reordered)
+    #expect(source.utf16.count == reordered.utf16.count)
+    view.setSource(source)
+    view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
+    let choice = try #require(view.completions().first)
+    #expect(!view.applyCompletion(choice, forSource: reordered))
+}
+
+@MainActor
+@Test func highlightSliceHandlesBoundaryAndDistantChanges() throws {
+    let view = LaTeXTextView()
+    let prefix = String(repeating: #"\textbf{word} "#, count: 100)
+    view.setSource(prefix + "\n" + #"\begin{verbatim}"# + "\n" + #"\section{Literal}"# + "\n" + #"\end{verbatim}"# + "\n" + #"\section{After}"#)
+
+    func check() throws {
+        let fresh = LaTeXTextView()
+        fresh.setSource(view.string)
+        let actual = try #require(view.layoutManager)
+        let expected = try #require(fresh.layoutManager)
+        for offset in 0..<view.string.utf16.count {
+            let a = actual.temporaryAttribute(.foregroundColor, atCharacterIndex: offset, effectiveRange: nil) as? NSColor
+            let b = expected.temporaryAttribute(.foregroundColor, atCharacterIndex: offset, effectiveRange: nil) as? NSColor
+            #expect(a == b, "Mismatch at \(offset)")
+        }
+    }
+
+    let boundary = (view.string as NSString).range(of: #"\textbf"#).location
+    view.insertText("x", replacementRange: NSRange(location: boundary, length: 0))
+    try check()
+    let begin = (view.string as NSString).range(of: #"\begin{verbatim}"#)
+    view.insertText("%", replacementRange: NSRange(location: begin.location, length: 0))
+    try check()
+    view.insertText("", replacementRange: NSRange(location: begin.location, length: 1))
+    try check()
 }

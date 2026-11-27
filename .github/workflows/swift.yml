@@ -1,0 +1,26 @@
+name: Swift
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record toolchain and macOS
+        run: |
+          swift --version
+          sw_vers
+      - name: Run Swift tests
+        run: swift test
+      - name: Build the release example
+        run: swift build -c release --product LaTeXEditorExample
+      - name: Run the independent core client
+        run: swift run --package-path Tests/Consumer Consumer
+      - name: Build the benchmark harness
+        run: swift build --package-path Benchmarks -c release
