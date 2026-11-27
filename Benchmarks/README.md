@@ -32,13 +32,39 @@ harness build.
 
 ## Visible editor
 
-Run `swift run -c release --package-path Benchmarks VisibleEditorBenchmark`
-from a graphical login session to measure edits at the end of the
-530,000-byte generated fixture. The window is shown and scrolled to the end;
-each sample resets the source and warms layout and display before timing. Three
-warmups precede 11 samples (so p95 is the maximum). The timer stops when the
-synchronous operation returns. The plain AppKit replacement measures the cost
-of inserting text directly through NSTextView. Editor acceptance is measured both immediately after setup and after
-requesting choices, to distinguish a cold request from the usual presentation
-flow. Highlight and noncontiguous-layout variants help isolate costs; compare
-runs on the same hardware and revision, and use Instruments for attribution.
+```sh
+swift run -c release --package-path Benchmarks VisibleEditorBenchmark [file.tex ...]
+```
+
+Run from a graphical login session with other demanding apps closed, since
+WindowServer and GPU contention change the results. With no files, the harness
+generates a 530,000-byte fixture with 2,000 verbatim blocks. Local manuscripts
+stay outside the repository.
+
+For each fixture the harness prints the machine, macOS version, main display
+refresh rate, size, line count, longest line and verbatim blocks. It then runs
+the same workloads in a plain `NSTextView` control and in `LaTeXTextView`:
+
+- a key at the end and in the middle, sent as key events through
+  `NSWindow.sendEvent`;
+- an eight-key burst in the middle, reported per key;
+- a multi-line paste;
+- completion acceptance after presenting choices (a plain replacement in the
+  control);
+- scrolling from the end to the middle.
+
+Each sample resets the source, scrolls to the caret, and warms layout and display
+before timing. Three warmups precede 11 samples, so p95 is the slowest sample.
+
+Every workload reports two intervals:
+
+- **operation:** ends when the synchronous call returns;
+- **with display:** adds synchronous layout, `displayIfNeeded` and a Core
+  Animation flush. It approximates event-to-draw. Presentation by WindowServer
+  is outside it.
+
+Exact text is checked after every sample, outside the timed interval. The
+physical footprint is printed before and after each view's workloads.
+
+Judge the editor by its difference from the control, and compare variants in
+alternating (ABBA) runs on the same machine.
