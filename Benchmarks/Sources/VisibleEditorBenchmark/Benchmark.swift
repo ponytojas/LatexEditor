@@ -127,8 +127,15 @@ enum VisibleEditorBenchmark {
 
         prepare(source, caret: length)
         let memoryAfter = footprint()
+        // Alternate documents to expose memory retained across replacements.
+        let other = String(repeating: section, count: 20)
+        for index in 0..<10 {
+            autoreleasepool { prepare(index.isMultiple(of: 2) ? other : source, caret: 0) }
+        }
+        let memorySwitched = footprint()
         window.close()
-        print(String(format: "%@: footprint %.1f → %.1f MB", kind, memoryBefore, memoryAfter))
+        print(String(format: "%@: footprint %.1f → %.1f MB after workloads, %.1f MB after 10 document switches",
+                     kind, memoryBefore, memoryAfter, memorySwitched))
     }
 
     static func plainTextView() -> NSTextView {

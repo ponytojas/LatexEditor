@@ -64,7 +64,8 @@ Every workload reports two intervals:
   is outside it.
 
 Exact text is checked after every sample, outside the timed interval. The
-physical footprint is printed before and after each view's workloads.
+physical footprint is printed before and after each view's workloads, and after
+ten alternating document replacements.
 
 Judge the editor by its difference from the control, and compare variants in
 alternating (ABBA) runs on the same machine.
