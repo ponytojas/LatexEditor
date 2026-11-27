@@ -21,12 +21,18 @@ struct SymbolRange {
     let range: NSRange
 }
 
+/// The name inside `\begin{...}` or `\end{...}`.
+struct EnvironmentNameRange {
+    let range: NSRange
+    let opensEnvironment: Bool
+}
+
 struct ScanResult {
     var highlights: [LaTeXHighlight] = []
     var sections: [LaTeXSection] = []
     var protectedRanges: [NSRange] = []
     var commandRanges: [NSRange] = []
-    var environmentRanges: [NSRange] = []
+    var environmentRanges: [EnvironmentNameRange] = []
     var symbolRanges: [SymbolRange] = []
 
     var analysis: LaTeXAnalysis {
@@ -90,7 +96,7 @@ struct Scanner {
                 }
                 if includeCompletions && (command == "begin" || command == "end"),
                    let range = environmentNameRange(afterCommand: index) {
-                    result.environmentRanges.append(range)
+                    result.environmentRanges.append(EnvironmentNameRange(range: range, opensEnvironment: command == "begin"))
                 }
                 if command == "verb", let end = verbEnd(from: index) {
                     add(.literal, index, end, to: &result, protected: includeCompletions, collectingCompletions: includeCompletions)

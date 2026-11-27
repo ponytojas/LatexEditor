@@ -260,3 +260,98 @@ func completionAfterBackslashPreservesFollowingCharacter(suffix: String) throws 
     #expect(LaTeXAnalyzer().analyze(unfinished).highlights.last?.range ==
         NSRange(location: "\\begin{verbatim}".utf16.count, length: "😀\\end{verbatim}\u{301}".utf16.count))
 }
+
+@Test func completionsReportTheirKind() throws {
+    let provider = LaTeXCompletionProvider(labels: ["sec:intro"], citationKeys: ["doe2020"])
+    func kinds(_ source: String, at prefix: String) -> [LaTeXCompletion.Kind] {
+        provider.completions(in: source, atUTF16Offset: prefix.utf16.count).map(\.kind)
+    }
+    #expect(Set(kinds(#"😀 \sec"#, at: #"😀 \sec"#)) == [.command])
+    #expect(Set(kinds(#"😀 \begin{equ"#, at: #"😀 \begin{equ"#)) == [.environment])
+    #expect(kinds(#"😀 \ref{sec"#, at: #"😀 \ref{sec"#) == [.label])
+    #expect(kinds(#"😀 \cite{doe"#, at: #"😀 \cite{doe"#) == [.citation])
+
+    let legacy = LaTeXCompletion(label: "x", replacementRange: NSRange(location: 0, length: 0), insertedText: "x")
+    #expect(legacy.kind == .command)
+    #expect(legacy.selectionInInsertedText == NSRange(location: 1, length: 0))
+    #expect(legacy != LaTeXCompletion(label: "x", replacementRange: NSRange(location: 0, length: 0),
+                                      insertedText: "x", kind: .label))
+}
+
+@Test func snippetCommandsPlaceTheCaretInsideTheFirstGroup() throws {
+    let provider = LaTeXCompletionProvider(commands: LaTeXCompletionProvider.snippetCommands)
+    let source = "naïve 😀 \\sec"
+    let section = try #require(provider.completions(in: source, atUTF16Offset: source.utf16.count)
+        .first { $0.label == "\\section" })
+    let applied = try #require(section.applied(to: source))
+    #expect(applied.source == "naïve 😀 \\section{}")
+    #expect(applied.selection == NSRange(location: ("naïve 😀 \\section{" as NSString).length, length: 0))
+
+    let frac = try #require(provider.completions(in: "\\fr", atUTF16Offset: 3).first)
+    #expect(frac.applied(to: "\\fr")?.source == "\\frac{}{}")
+    #expect(frac.applied(to: "\\fr")?.selection == NSRange(location: 6, length: 0))
+
+    // The default catalog still inserts only the name.
+    let plain = try #require(LaTeXCompletionProvider().completions(in: "\\sec", atUTF16Offset: 4)
+        .first { $0.label == "\\section" })
+    #expect(plain.insertedText == "\\section")
+}
+
+@Test(arguments: ["{Intro}", "[Short]{Intro}", "*{Intro}"])
+func snippetsInsertOnlyTheNameBeforeAnExistingArgument(argument: String) throws {
+    let provider = LaTeXCompletionProvider(commands: LaTeXCompletionProvider.snippetCommands)
+    let source = "\\sec" + argument
+    let choice = try #require(provider.completions(in: source, atUTF16Offset: 4).first { $0.label == "\\section" })
+    let applied = try #require(choice.applied(to: source))
+    #expect(applied.source == "\\section" + argument)
+    #expect(applied.selection == NSRange(location: 8, length: 0))
+}
+
+@Test func invalidCommandSelectionsAreOmittedAndStaleEditsRejected() {
+    let commands = [
+        LaTeXCommand(name: "good", insertedText: "\\good{}", selectionInInsertedText: NSRange(location: 6, length: 0)),
+        LaTeXCommand(name: "gone", insertedText: "\\gone", selectionInInsertedText: NSRange(location: 9, length: 0)),
+        LaTeXCommand(name: "gomoji", insertedText: "\\gomoji{😀}", selectionInInsertedText: NSRange(location: 9, length: 0)),
+        LaTeXCommand(name: "golong", selectionInInsertedText: NSRange(location: 1, length: Int.max)),
+    ]
+    let provider = LaTeXCompletionProvider(commands: commands)
+    #expect(provider.completions(in: "\\go", atUTF16Offset: 3).map(\.label) == ["\\good"])
+
+    let edit = LaTeXCompletion(label: "x", replacementRange: NSRange(location: 2, length: 4), insertedText: "x")
+    #expect(edit.applied(to: "abc") == nil)
+    let split = LaTeXCompletion(label: "x", replacementRange: NSRange(location: 1, length: 0), insertedText: "x")
+    #expect(split.applied(to: "😀") == nil)
+    let huge = LaTeXCompletion(label: "x", replacementRange: NSRange(location: Int.max, length: Int.max), insertedText: "x")
+    #expect(huge.applied(to: "abc") == nil)
+}
+
+@Test(arguments: ["\n", "\r\n"])
+func closingEnvironmentsUsesLineEndingAndIndent(lineEnding: String) throws {
+    let provider = LaTeXCompletionProvider(closesEnvironments: true)
+    let head = "😀 text" + lineEnding + "\t  \\begin{equ"
+    let source = head + "  " + lineEnding + "after"
+    let choice = try #require(provider.completions(in: source, atUTF16Offset: head.utf16.count)
+        .first { $0.label == "equation" })
+    #expect(choice.kind == .environment)
+    let applied = try #require(choice.applied(to: source))
+    let body = "😀 text" + lineEnding + "\t  \\begin{equation}" + lineEnding + "\t  "
+    #expect(applied.source == body + lineEnding + "\t  \\end{equation}" + "  " + lineEnding + "after")
+    #expect(applied.selection == NSRange(location: body.utf16.count, length: 0))
+}
+
+@Test(arguments: [#"\begin{eq}"#, #"\begin{eq x"#, #"\end{eq"#, "\\begin{eq\n\n  \\end{equation}"])
+func closingEnvironmentsSkipsTerminatedTrailingAndEndNames(source: String) throws {
+    let provider = LaTeXCompletionProvider(closesEnvironments: true)
+    let offset = (source as NSString).range(of: "eq").location + 2
+    let choice = try #require(provider.completions(in: source, atUTF16Offset: offset).first { $0.label == "equation" })
+    #expect(choice.insertedText == "equation")
+}
+
+@Test func closingEnvironmentsIsOffByDefaultAndWorksForLiteralEnvironments() throws {
+    let source = #"\begin{verb"#
+    let plain = try #require(LaTeXCompletionProvider().completions(in: source, atUTF16Offset: 11).first)
+    #expect(plain.insertedText == "verbatim")
+    let closing = try #require(LaTeXCompletionProvider(closesEnvironments: true)
+        .completions(in: source, atUTF16Offset: 11).first { $0.label == "verbatim" })
+    #expect(closing.applied(to: source)?.source == "\\begin{verbatim}\n\n\\end{verbatim}")
+}

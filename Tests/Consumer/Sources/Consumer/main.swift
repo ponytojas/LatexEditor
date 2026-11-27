@@ -17,3 +17,16 @@ guard let suggestion = suggestions.first(where: { $0.insertedText == #"\section"
 }
 let edited = (draft as NSString).replacingCharacters(in: suggestion.replacementRange, with: suggestion.insertedText)
 precondition(edited == #"😀 \section"#)
+precondition(suggestion.kind == .command)
+
+let snippets = LaTeXCompletionProvider(commands: LaTeXCompletionProvider.snippetCommands, closesEnvironments: true)
+guard let snippet = snippets.completions(in: draft, atUTF16Offset: draft.utf16.count)
+    .first(where: { $0.label == #"\section"# }),
+    let applied = snippet.applied(to: draft) else { fatalError("Missing section snippet") }
+precondition(applied.source == #"😀 \section{}"# && applied.selection == NSRange(location: 12, length: 0))
+
+let opening = #"\begin{equ"#
+guard let environment = snippets.completions(in: opening, atUTF16Offset: opening.utf16.count)
+    .first(where: { $0.label == "equation" }),
+    let closed = environment.applied(to: opening) else { fatalError("Missing environment completion") }
+precondition(closed.source == "\\begin{equation}\n\n\\end{equation}" && environment.kind == .environment)
