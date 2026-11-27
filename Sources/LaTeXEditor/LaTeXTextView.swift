@@ -200,22 +200,49 @@ public final class LaTeXTextView: NSTextView {
     @discardableResult
     public func applyCompletion(_ completion: LaTeXCompletion, forSource source: String) -> Bool {
         guard isEditable, !hasMarkedText(), sameSnapshot(string, source),
-              completions().contains(completion),
-              let expected = completion.applied(to: source)
+              completions().contains(completion)
         else { return false }
+        // A presented choice has valid ranges for this snapshot, so the result is checked by
+        // revision and by the inserted span instead of rebuilding and comparing the document.
+        let revision = sourceRevision
+        let inserted = NSRange(location: completion.replacementRange.location,
+                               length: (completion.insertedText as NSString).length)
+        let expectedLength = (source as NSString).length - completion.replacementRange.length + inserted.length
         breakUndoCoalescing()
         insertText(completion.insertedText, replacementRange: completion.replacementRange)
         breakUndoCoalescing()
-        guard sameSnapshot(string, expected.source) else { return false }
-        setSelectedRange(expected.selection)
-        scrollRangeToVisible(expected.selection)
+        let text = string as NSString
+        guard sourceRevision == revision + 1, text.length == expectedLength,
+              text.substring(with: inserted) == completion.insertedText else { return false }
+        let selection = NSRange(location: inserted.location + completion.selectionInInsertedText.location,
+                                length: completion.selectionInInsertedText.length)
+        setSelectedRange(selection)
+        scrollRangeToVisible(selection)
         return true
     }
 }
 
-// Literal comparison distinguishes canonically equivalent UTF-16 snapshots.
+/// Compares UTF-16 code units exactly, so canonically equivalent snapshots differ.
+/// Chunked buffers avoid `NSString.compare`, which costs milliseconds on large documents.
 private func sameSnapshot(_ lhs: String, _ rhs: String) -> Bool {
     let left = lhs as NSString
     let right = rhs as NSString
-    return left.length == right.length && left.compare(rhs, options: .literal) == .orderedSame
+    if left === right { return true }
+    let length = left.length
+    guard length == right.length else { return false }
+    if let a = CFStringGetCharactersPtr(left), let b = CFStringGetCharactersPtr(right) {
+        return memcmp(a, b, length * MemoryLayout<unichar>.size) == 0
+    }
+    let chunk = 16_384
+    var a = [unichar](repeating: 0, count: min(chunk, length))
+    var b = a
+    var location = 0
+    while location < length {
+        let range = NSRange(location: location, length: min(chunk, length - location))
+        left.getCharacters(&a, range: range)
+        right.getCharacters(&b, range: range)
+        if memcmp(a, b, range.length * MemoryLayout<unichar>.size) != 0 { return false }
+        location = NSMaxRange(range)
+    }
+    return true
 }
