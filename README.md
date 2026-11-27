@@ -91,3 +91,7 @@ swift build -c release --product LaTeXEditorExample
 ```
 
 See [Editor benchmark](Benchmarks/README.md) for repeatable release measurements.
+
+## License
+
+LatexEditor is available under the MIT License. See [LICENSE](LICENSE).
