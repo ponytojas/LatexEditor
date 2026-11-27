@@ -45,8 +45,15 @@ struct Scanner {
 
     init(_ source: String) {
         self.source = source
-        codeUnits = Array(source.utf16)
-        length = codeUnits.count
+        let string = source as NSString
+        let count = string.length
+        codeUnits = Array(unsafeUninitializedCapacity: count) { buffer, initializedCount in
+            if let baseAddress = buffer.baseAddress {
+                string.getCharacters(baseAddress, range: NSRange(location: 0, length: count))
+            }
+            initializedCount = count
+        }
+        length = count
     }
 
     func scan(includeCompletions: Bool = false) -> ScanResult {
