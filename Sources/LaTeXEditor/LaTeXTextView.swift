@@ -194,18 +194,22 @@ public final class LaTeXTextView: NSTextView {
 
     /// Apply a choice only if the source, insertion point and current provider still match.
     /// Pass the exact UTF-16 snapshot used to obtain the choice; stale choices are rejected.
+    /// The edit is one undo step. `onSourceChanged` is delivered during the edit; the
+    /// completion's `selectionInInsertedText` is applied after it, unless the callback
+    /// replaced the source. Undo restores the previous text without restoring that selection.
     @discardableResult
     public func applyCompletion(_ completion: LaTeXCompletion, forSource source: String) -> Bool {
         guard isEditable, !hasMarkedText(), sameSnapshot(string, source),
-              completions().contains(completion)
+              completions().contains(completion),
+              let expected = completion.applied(to: source)
         else { return false }
-        let expected = (source as NSString).replacingCharacters(
-            in: completion.replacementRange, with: completion.insertedText
-        )
         breakUndoCoalescing()
         insertText(completion.insertedText, replacementRange: completion.replacementRange)
         breakUndoCoalescing()
-        return sameSnapshot(string, expected)
+        guard sameSnapshot(string, expected.source) else { return false }
+        setSelectedRange(expected.selection)
+        scrollRangeToVisible(expected.selection)
+        return true
     }
 }
 

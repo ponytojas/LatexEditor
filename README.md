@@ -48,6 +48,34 @@ let citationSuggestions = provider.completions(in: citation, atUTF16Offset: care
 Citation edits replace the key at the caret and preserve adjacent keys, commas,
 and whitespace. The package does not load project files or index bibliographies.
 
+Each completion has a `kind` (`.command`, `.environment`, `.label` or
+`.citation`) and a `selectionInInsertedText`, the UTF-16 selection relative to
+the start of `insertedText`. `applied(to:)` returns the edited source and the
+selection to set, or nil when a range does not fit the snapshot or splits a
+surrogate pair.
+
+```swift
+let snippets = LaTeXCompletionProvider(
+    commands: LaTeXCompletionProvider.snippetCommands,
+    closesEnvironments: true
+)
+let typed = #"\sec"#
+if let section = snippets.completions(in: typed, atUTF16Offset: typed.utf16.count)
+    .first(where: { $0.label == #"\section"# }),
+   let edit = section.applied(to: typed) {
+    print(edit.source, edit.selection) // \section{} with the caret inside the braces
+}
+```
+
+`snippetCommands` is opt-in and adds empty mandatory groups, such as
+`\section{}` and `\frac{}{}`. Before an existing `{`, `[` or `*` it inserts only
+the command name. With `closesEnvironments`, completing an unfinished
+`\begin{name` at the end of its line, with no `\end{` on the next non-blank line,
+also inserts `}`, an empty body line and
+`\end{name}`, using the document's line ending and the line's indentation.
+Custom `LaTeXCommand` values can set `selectionInInsertedText`; the provider omits
+a command whose selection does not fit its text.
+
 Ranges and cursor offsets are measured in UTF-16 units. Use a result with the exact text snapshot passed to the API. Hosts own rendering, undo, persistence, and compilation.
 
 The core currently scans the whole document. It recognizes common LaTeX syntax and standard sectioning commands using lexical rules. Section titles retain LaTeX source syntax. Features that depend on macro expansion, custom category codes, or project-wide state require additional support.
@@ -68,7 +96,7 @@ func makeEditor() -> LaTeXTextView {
 }
 ```
 
-Embed the view as the document view of an `NSScrollView`. Use `onSectionsChanged` to get the current outline when subscribing and whenever its sections change. Use `onSourceChanged` to observe committed edits. Configure `colorForHighlight` and `completionProvider` to set the highlighting palette and completion catalogs. The host presents choices from `completions()` and applies a chosen edit with `applyCompletion(_:forSource:)`, passing the source snapshot used to present it.
+Embed the view as the document view of an `NSScrollView`. Use `onSectionsChanged` to get the current outline when subscribing and whenever its sections change. Use `onSourceChanged` to observe committed edits. Configure `colorForHighlight` and `completionProvider` to set the highlighting palette and completion catalogs. The host presents choices from `completions()` and applies a chosen edit with `applyCompletion(_:forSource:)`, passing the source snapshot used to present it. After the edit, the view selects the completion's `selectionInInsertedText`; `onSourceChanged` is delivered before that selection is set.
 
 The view uses TextKit 1 temporary layout attributes for highlighting. Its analysis runs on the main actor over the full current snapshot. Each view has its own undo history. Standard AppKit Undo and Redo act on the focused editor. Accepting a completion creates a separate undo step from the text already typed. Calling `setSource(_:)` clears that history when replacing the snapshot. Host apps own their window, persistence, and completion UI.
 

@@ -66,8 +66,10 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
 
         editor.onSectionsChanged = { [weak self] in self?.updateOutline($0) }
         editor.completionProvider = LaTeXCompletionProvider(
+            commands: LaTeXCompletionProvider.snippetCommands,
             labels: ["sec:introduction", "eq:pythagoras"],
-            citationKeys: ["demoA", "demoB"]
+            citationKeys: ["demoA", "demoB"],
+            closesEnvironments: true
         )
         editor.setSource(Self.sample)
         window.isReleasedWhenClosed = false
@@ -129,7 +131,9 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
     private func load(_ url: URL) {
         do {
             let source = try String(contentsOf: url, encoding: .utf8)
-            editor.completionProvider = LaTeXCompletionProvider()
+            editor.completionProvider = LaTeXCompletionProvider(
+                commands: LaTeXCompletionProvider.snippetCommands, closesEnvironments: true
+            )
             editor.setSource(source)
             window.title = "\(url.lastPathComponent) — LaTeX Editor Example"
             window.makeFirstResponder(editor)
@@ -166,7 +170,8 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
             return
         }
         for completion in completions {
-            let item = NSMenuItem(title: completion.label, action: #selector(acceptCompletion), keyEquivalent: "")
+            let item = NSMenuItem(title: "\(completion.label) — \(Self.name(of: completion.kind))",
+                                  action: #selector(acceptCompletion), keyEquivalent: "")
             item.target = self
             item.representedObject = (completion, source)
             menu.addItem(item)
@@ -180,12 +185,22 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
         _ = editor.applyCompletion(completion, forSource: source)
     }
 
+    private static func name(of kind: LaTeXCompletion.Kind) -> String {
+        switch kind {
+        case .command: "Command"
+        case .environment: "Environment"
+        case .label: "Label"
+        case .citation: "Citation"
+        }
+    }
+
     private static let sample = #"""
     \documentclass{article}
     \begin{document}
 
     % Use the Sections menu to jump to a heading.
     \section{Introduction}\label{sec:introduction}
+    Unicode text: Título, naïve café 😀.
     An equation with inline math: $E = mc^2$.
 
     \section{Try completion}

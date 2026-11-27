@@ -406,3 +406,42 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     view.insertText("", replacementRange: NSRange(location: begin.location, length: 1))
     try check()
 }
+
+@MainActor
+@Test func snippetCompletionPlacesCaretAndUndoesInOneStep() throws {
+    _ = NSApplication.shared
+    let view = LaTeXTextView()
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = view
+    view.completionProvider = LaTeXCompletionProvider(commands: LaTeXCompletionProvider.snippetCommands)
+    view.setSource("😀 ")
+    view.setSelectedRange(NSRange(location: 3, length: 0))
+    view.insertText("\\sec", replacementRange: view.selectedRange())
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+    var reported: [String] = []
+    view.onSourceChanged = { reported.append($0) }
+    let source = view.string
+    let choice = try #require(view.completions().first { $0.label == "\\section" })
+    #expect(view.applyCompletion(choice, forSource: source))
+    #expect(view.string == "😀 \\section{}")
+    #expect(view.selectedRange() == NSRange(location: ("😀 \\section{" as NSString).length, length: 0))
+    #expect(reported == ["😀 \\section{}"])
+
+    view.undo(nil)
+    #expect(view.string == "😀 \\sec")
+    view.redo(nil)
+    #expect(view.string == "😀 \\section{}")
+}
+
+@MainActor
+@Test func closingEnvironmentCompletionMovesCaretToTheBody() throws {
+    let view = LaTeXTextView()
+    view.completionProvider = LaTeXCompletionProvider(closesEnvironments: true)
+    view.setSource("  \\begin{ite")
+    view.setSelectedRange(NSRange(location: 12, length: 0))
+    let source = view.string
+    let choice = try #require(view.completions().first { $0.label == "itemize" })
+    #expect(view.applyCompletion(choice, forSource: source))
+    #expect(view.string == "  \\begin{itemize}\n  \n  \\end{itemize}")
+    #expect(view.selectedRange() == NSRange(location: 20, length: 0))
+}
