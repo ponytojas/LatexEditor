@@ -145,3 +145,8 @@ See [Editor benchmark](Benchmarks/README.md) for repeatable release measurements
 ## License
 
 LatexEditor is available under the MIT License. See [LICENSE](LICENSE).
+
+## Changes
+
+See [CHANGELOG.md](CHANGELOG.md). Add an entry under `Unreleased` with every
+change to public API or observable behavior.
