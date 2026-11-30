@@ -393,3 +393,22 @@ func closingEnvironmentsSkipsTerminatedTrailingAndEndNames(source: String) throw
     let diagnostics = LaTeXAnalyzer().analyze(source).diagnostics
     #expect(diagnostics.map(\.range) == [NSRange(location: 3, length: 1), NSRange(location: 5, length: 9)])
 }
+
+@Test func snippetsAndEnvironmentClosingDeclareTabStops() throws {
+    let snippets = LaTeXCompletionProvider(commands: LaTeXCompletionProvider.snippetCommands, closesEnvironments: true)
+    let frac = try #require(snippets.completions(in: "\\fr", atUTF16Offset: 3).first { $0.label == "\\frac" })
+    #expect(frac.insertedText == "\\frac{}{}" && frac.tabStops == [8, 9])
+    let section = try #require(snippets.completions(in: "\\sec", atUTF16Offset: 4).first { $0.label == "\\section" })
+    #expect(section.tabStops == [10])
+    let plain = try #require(snippets.completions(in: "\\sec{x}", atUTF16Offset: 4).first { $0.label == "\\section" })
+    #expect(plain.tabStops.isEmpty)
+    let environment = try #require(snippets.completions(in: "\\begin{ite", atUTF16Offset: 10).first { $0.label == "itemize" })
+    #expect(environment.tabStops == [environment.insertedText.utf16.count])
+
+    let invalid = LaTeXCompletionProvider(commands: [
+        LaTeXCommand(name: "ok", insertedText: "\\ok{}", tabStops: [5]),
+        LaTeXCommand(name: "out", insertedText: "\\out{}", tabStops: [7]),
+        LaTeXCommand(name: "oops", insertedText: "\\oops{😀}", tabStops: [7]),
+    ])
+    #expect(invalid.completions(in: "\\o", atUTF16Offset: 2).map(\.label) == ["\\ok"])
+}

@@ -94,11 +94,15 @@ public final class LaTeXTextView: NSTextView {
         return list
     }()
     private var typingInsertion = false
+    /// Remaining Tab stops of the last accepted snippet and the text it occupies, in the
+    /// current source. Edits shift both; an edit across a stop or a region boundary ends it.
+    private var snippet: (stops: [Int], region: NSRange)?
     private var applyingCompletion = false
 
     @objc public func undo(_ sender: Any?) {
         guard isEditable else { return }
         hideCompletionList()
+        snippet = nil
         breakUndoCoalescing()
         editorUndoManager.undo()
     }
@@ -106,6 +110,7 @@ public final class LaTeXTextView: NSTextView {
     @objc public func redo(_ sender: Any?) {
         guard isEditable else { return }
         hideCompletionList()
+        snippet = nil
         editorUndoManager.redo()
     }
 
@@ -149,6 +154,7 @@ public final class LaTeXTextView: NSTextView {
     /// Clears this view's undo history and refreshes the outline without reporting a source edit.
     public func setSource(_ source: String) {
         hideCompletionList()
+        snippet = nil
         sourceRevision += 1
         cachedAnalysis = nil
         cachedCompletions = nil
@@ -355,6 +361,10 @@ public final class LaTeXTextView: NSTextView {
             default:
                 hideCompletionList()
             }
+        } else if selector == #selector(insertTab(_:)), let target = nextSnippetStop() {
+            setSelectedRange(NSRange(location: target, length: 0))
+            scrollRangeToVisible(NSRange(location: target, length: 0))
+            return
         } else if completionList != .off,
                   selector == #selector(cancelOperation(_:)) || selector == #selector(complete(_:)) {
             // Esc and Option-Esc open the list directly rather than relying on NSTextView routing.
@@ -365,6 +375,7 @@ public final class LaTeXTextView: NSTextView {
 
     public override func mouseDown(with event: NSEvent) {
         hideCompletionList()
+        snippet = nil
         super.mouseDown(with: event)
     }
 
@@ -427,6 +438,56 @@ public final class LaTeXTextView: NSTextView {
         return false
     }
 
+    /// Tab moves to the next stop only while the insertion point is inside the snippet.
+    private func nextSnippetStop() -> Int? {
+        guard let current = snippet else { return nil }
+        let selection = selectedRange()
+        guard selection.location >= current.region.location,
+              NSMaxRange(selection) <= NSMaxRange(current.region),
+              let target = current.stops.first else {
+            snippet = nil
+            return nil
+        }
+        let remaining = Array(current.stops.dropFirst())
+        snippet = remaining.isEmpty ? nil : (remaining, current.region)
+        return target
+    }
+
+    public override func shouldChangeText(in range: NSRange, replacementString: String?) -> Bool {
+        guard super.shouldChangeText(in: range, replacementString: replacementString) else { return false }
+        if let replacement = replacementString, let current = snippet {
+            snippet = shifted(current, by: range, replacementLength: (replacement as NSString).length)
+        }
+        return true
+    }
+
+    private func shifted(_ snippet: (stops: [Int], region: NSRange), by range: NSRange,
+                         replacementLength: Int) -> (stops: [Int], region: NSRange)? {
+        let delta = replacementLength - range.length
+        let region = snippet.region
+        var newRegion = region
+        if NSMaxRange(range) <= region.location && !(range.length == 0 && range.location == region.location) {
+            newRegion.location += delta
+        } else if range.location >= region.location && NSMaxRange(range) <= NSMaxRange(region) {
+            newRegion.length += delta
+        } else if range.location > NSMaxRange(region) || (range.location == NSMaxRange(region) && range.length > 0) {
+            // An edit after the snippet leaves it unchanged.
+        } else {
+            return nil
+        }
+        var stops: [Int] = []
+        for stop in snippet.stops {
+            if stop >= NSMaxRange(range) {
+                stops.append(stop + delta)
+            } else if stop <= range.location {
+                stops.append(stop)
+            } else {
+                return nil
+            }
+        }
+        return (stops, newRegion)
+    }
+
     private func acceptListed(_ choice: LaTeXCompletion) {
         hideCompletionList()
         applyCompletion(choice, forSource: string)
@@ -465,6 +526,8 @@ public final class LaTeXTextView: NSTextView {
                                 length: completion.selectionInInsertedText.length)
         setSelectedRange(selection)
         scrollRangeToVisible(selection)
+        snippet = completion.tabStops.isEmpty ? nil
+            : (completion.tabStops.map { inserted.location + $0 }, inserted)
         return true
     }
 }

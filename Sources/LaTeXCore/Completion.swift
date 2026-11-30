@@ -8,13 +8,18 @@ public struct LaTeXCommand: Equatable, Sendable {
     /// Defaults to an insertion point at the end. A selection outside `insertedText`
     /// or inside a scalar makes the provider omit this command.
     public let selectionInInsertedText: NSRange
+    /// Later insertion points, as UTF-16 offsets in `insertedText`, visited in order with Tab.
+    /// An offset outside the text or inside a scalar makes the provider omit this command.
+    public let tabStops: [Int]
 
-    public init(name: String, insertedText: String? = nil, selectionInInsertedText: NSRange? = nil) {
+    public init(name: String, insertedText: String? = nil, selectionInInsertedText: NSRange? = nil,
+                tabStops: [Int] = []) {
         self.name = name
         let text = insertedText ?? "\\" + name
         self.insertedText = text
         self.selectionInInsertedText = selectionInInsertedText
             ?? NSRange(location: text.utf16.count, length: 0)
+        self.tabStops = tabStops
     }
 }
 
@@ -33,15 +38,19 @@ public struct LaTeXCompletion: Equatable, Sendable {
     /// UTF-16 selection relative to the start of `insertedText` after acceptance.
     /// Defaults to an insertion point at the end of `insertedText`.
     public let selectionInInsertedText: NSRange
+    /// Later insertion points, as UTF-16 offsets in `insertedText`, for moving through a
+    /// snippet with Tab after the initial selection. Empty for plain completions.
+    public let tabStops: [Int]
 
     public init(label: String, replacementRange: NSRange, insertedText: String,
-                kind: Kind = .command, selectionInInsertedText: NSRange? = nil) {
+                kind: Kind = .command, selectionInInsertedText: NSRange? = nil, tabStops: [Int] = []) {
         self.label = label
         self.replacementRange = replacementRange
         self.insertedText = insertedText
         self.kind = kind
         self.selectionInInsertedText = selectionInInsertedText
             ?? NSRange(location: insertedText.utf16.count, length: 0)
+        self.tabStops = tabStops
     }
 
     /// Applies this edit to the snapshot it was requested for. Returns the edited source and
@@ -65,7 +74,8 @@ public struct LaTeXCompletionProvider: Sendable {
     ]).map { LaTeXCommand(name: $0) }
 
     /// The default catalog with empty mandatory arguments and the insertion point
-    /// in the first group, such as `\section{|}` and `\frac{|}{}`. Opt in by passing it as
+    /// in the first group, such as `\section{|}` and `\frac{|}{}`. Tab stops lead to each
+    /// later group and then past the command. Opt in by passing it as
     /// `commands`. Before an existing `{`, `[` or `*` only the command name is inserted.
     public static let snippetCommands: [LaTeXCommand] = defaultCommands.map { command in
         switch command.name {
@@ -144,11 +154,11 @@ public struct LaTeXCompletionProvider: Sendable {
                                                kind: .environment)
                     }
                     let opening = name + "}" + closing.lineEnding + closing.indent
+                    let inserted = opening + closing.lineEnding + closing.indent + "\\end{" + name + "}"
                     return LaTeXCompletion(
-                        label: name, replacementRange: range,
-                        insertedText: opening + closing.lineEnding + closing.indent + "\\end{" + name + "}",
-                        kind: .environment,
-                        selectionInInsertedText: NSRange(location: opening.utf16.count, length: 0)
+                        label: name, replacementRange: range, insertedText: inserted, kind: .environment,
+                        selectionInInsertedText: NSRange(location: opening.utf16.count, length: 0),
+                        tabStops: [inserted.utf16.count]
                     )
                 }
                 .sorted { $0.label < $1.label }
@@ -179,7 +189,11 @@ public struct LaTeXCompletionProvider: Sendable {
         let next = NSMaxRange(replacementRange) < text.length ? text.character(at: NSMaxRange(replacementRange)) : 0
         let hasArgument = next == 123 || next == 91 || next == 42
         return commands
-            .filter { $0.name.hasPrefix(prefix) && isValidRange($0.selectionInInsertedText, in: $0.insertedText) }
+            .filter { command in
+                command.name.hasPrefix(prefix)
+                    && isValidRange(command.selectionInInsertedText, in: command.insertedText)
+                    && command.tabStops.allSatisfy { isValidRange(NSRange(location: $0, length: 0), in: command.insertedText) }
+            }
             .map { command in
                 let plain = "\\" + command.name
                 if hasArgument && command.insertedText.hasPrefix(plain) && command.insertedText != plain {
@@ -187,15 +201,19 @@ public struct LaTeXCompletionProvider: Sendable {
                 }
                 return LaTeXCompletion(label: plain, replacementRange: replacementRange,
                                        insertedText: command.insertedText,
-                                       selectionInInsertedText: command.selectionInInsertedText)
+                                       selectionInInsertedText: command.selectionInInsertedText,
+                                       tabStops: command.tabStops)
             }
             .sorted { $0.label < $1.label }
     }
 
     private static func snippet(_ name: String, groups: Int) -> LaTeXCommand {
         let head = "\\" + name + "{"
-        return LaTeXCommand(name: name, insertedText: head + "}" + String(repeating: "{}", count: groups - 1),
-                            selectionInInsertedText: NSRange(location: head.utf16.count, length: 0))
+        let text = head + "}" + String(repeating: "{}", count: groups - 1)
+        let laterGroups = (1..<groups).map { head.utf16.count + 2 * $0 }
+        return LaTeXCommand(name: name, insertedText: text,
+                            selectionInInsertedText: NSRange(location: head.utf16.count, length: 0),
+                            tabStops: laterGroups + [text.utf16.count])
     }
 }
 

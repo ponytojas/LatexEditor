@@ -601,3 +601,58 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     #expect(!view.isShowingCompletionList)
     #expect(view.string == "\\su")
 }
+
+@MainActor
+@Test func tabMovesThroughSnippetStopsWhileTheyShiftWithTyping() throws {
+    let view = LaTeXTextView()
+    view.completionProvider = LaTeXCompletionProvider(commands: LaTeXCompletionProvider.snippetCommands)
+    view.setSource("😀 \\fr tail")
+    view.setSelectedRange(NSRange(location: 6, length: 0))
+    let choice = try #require(view.completions().first { $0.label == "\\frac" })
+    #expect(view.applyCompletion(choice, forSource: view.string))
+    #expect(view.string == "😀 \\frac{}{} tail")
+    #expect(view.selectedRange().location == 9)
+
+    view.insertText("a+b", replacementRange: view.selectedRange())
+    view.doCommand(by: #selector(NSResponder.insertTab(_:)))
+    #expect(view.selectedRange() == NSRange(location: 14, length: 0))
+    view.insertText("c", replacementRange: view.selectedRange())
+    view.doCommand(by: #selector(NSResponder.insertTab(_:)))
+    #expect(view.selectedRange() == NSRange(location: 16, length: 0))
+    #expect(view.string == "😀 \\frac{a+b}{c} tail")
+
+    // With no stops left, Tab inserts a tab character.
+    view.doCommand(by: #selector(NSResponder.insertTab(_:)))
+    #expect(view.string == "😀 \\frac{a+b}{c}\t tail")
+}
+
+@MainActor
+@Test func snippetStopsEndOutsideTheSnippetOrAfterUndo() throws {
+    let view = LaTeXTextView()
+    view.completionProvider = LaTeXCompletionProvider(commands: LaTeXCompletionProvider.snippetCommands)
+    func applySection() throws {
+        view.setSource("\\sec\nnext")
+        view.setSelectedRange(NSRange(location: 4, length: 0))
+        let choice = try #require(view.completions().first { $0.label == "\\section" })
+        #expect(view.applyCompletion(choice, forSource: view.string))
+    }
+    // Moving outside the snippet makes Tab a plain tab again.
+    try applySection()
+    view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+    view.doCommand(by: #selector(NSResponder.insertTab(_:)))
+    #expect(view.string == "\\section{}\nnext\t")
+
+    // An edit before the snippet shifts its stop.
+    try applySection()
+    view.insertText("%", replacementRange: NSRange(location: 0, length: 0))
+    view.setSelectedRange(NSRange(location: 10, length: 0))
+    view.doCommand(by: #selector(NSResponder.insertTab(_:)))
+    #expect(view.selectedRange() == NSRange(location: 11, length: 0))
+
+    // Undo forgets the stops.
+    try applySection()
+    view.undo(nil)
+    view.setSelectedRange(NSRange(location: 4, length: 0))
+    view.doCommand(by: #selector(NSResponder.insertTab(_:)))
+    #expect(view.string == "\\sec\t\nnext")
+}
