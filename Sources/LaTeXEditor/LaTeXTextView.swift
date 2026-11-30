@@ -27,6 +27,16 @@ public final class LaTeXTextView: NSTextView {
         }
     }
 
+    /// When true, structure problems from `LaTeXAnalysis.diagnostics` are underlined with
+    /// temporary layout attributes that do not change the text or register undo operations.
+    public var underlinesDiagnostics = false {
+        didSet { refreshAnalysis() }
+    }
+
+    public var diagnosticUnderlineColor: NSColor = .systemRed {
+        didSet { refreshAnalysis() }
+    }
+
     public var completionProvider = LaTeXCompletionProvider() {
         didSet { cachedCompletions = nil }
     }
@@ -72,6 +82,8 @@ public final class LaTeXTextView: NSTextView {
     private var lastReportedSource = ""
     private var lastReportedSections: [LaTeXSection]?
     private var lastReportedDiagnostics: [LaTeXDiagnostic]?
+    /// Underlined ranges and the snapshot they were applied to. Nil means nothing is drawn.
+    private var underlinedDiagnostics: (codeUnits: [UInt16], ranges: [NSRange])?
     private var sourceRevision = 0
     private let highlightRenderer = HighlightRenderer()
     private var cachedAnalysis: (revision: Int, source: String, analysis: LaTeXAnalysis, codeUnits: [UInt16])?
@@ -167,6 +179,7 @@ public final class LaTeXTextView: NSTextView {
     /// During marked-text input, analysis waits until the input method commits it.
     public func refreshAnalysis() {
         highlightRenderer.invalidate()
+        if underlinedDiagnostics != nil { clearDiagnosticUnderlines() }
         refreshAnalysis(string)
     }
 
@@ -188,6 +201,8 @@ public final class LaTeXTextView: NSTextView {
             highlightRenderer.update(codeUnits, highlights: analysis.highlights, layoutManager: layoutManager,
                                      highlightsEnabled: highlightsEnabled, colorForHighlight: colorForHighlight)
         }
+        renderDiagnosticUnderlines(underlinesDiagnostics ? underlineRanges(analysis.diagnostics, in: codeUnits) : [],
+                                   in: codeUnits)
         let revision = sourceRevision
         if analysis.sections != lastReportedSections {
             lastReportedSections = analysis.sections
@@ -198,6 +213,59 @@ public final class LaTeXTextView: NSTextView {
             lastReportedDiagnostics = analysis.diagnostics
             onDiagnosticsChanged?(analysis.diagnostics)
         }
+    }
+
+    /// A lone brace is hard to see underlined, so an unclosed group is marked to the end of its line.
+    private func underlineRanges(_ diagnostics: [LaTeXDiagnostic], in text: [UInt16]) -> [NSRange] {
+        diagnostics.map { diagnostic in
+            guard diagnostic.kind == .unclosedGroup else { return diagnostic.range }
+            var end = NSMaxRange(diagnostic.range)
+            while end < text.count && text[end] != 10 && text[end] != 13 { end += 1 }
+            return NSRange(location: diagnostic.range.location, length: end - diagnostic.range.location)
+        }
+    }
+
+    /// Temporary attributes shift with edits and can extend to adjacent insertions. Only the
+    /// previous underlines, shifted by the edit, and the edited span are cleared, so typing
+    /// in a large document does not invalidate all of it. Documents without problems cost nothing.
+    private func renderDiagnosticUnderlines(_ ranges: [NSRange], in text: [UInt16]) {
+        guard let layoutManager else { return }
+        if let underlined = underlinedDiagnostics {
+            let span = changedSpan(from: underlined.codeUnits, to: text)
+            if span == nil && underlined.ranges == ranges { return }
+            var stale = underlined.ranges
+            if let (prefix, oldEnd, newEnd) = span {
+                func mapped(_ offset: Int) -> Int {
+                    offset <= prefix ? offset : offset >= oldEnd ? offset + newEnd - oldEnd : newEnd
+                }
+                stale = stale.map { NSRange(location: mapped($0.location),
+                                            length: mapped(NSMaxRange($0)) - mapped($0.location)) }
+                // Characters inserted next to an underline can inherit it.
+                stale.append(NSRange(location: max(0, prefix - 1), length: newEnd + 1 - max(0, prefix - 1)))
+            }
+            for range in stale {
+                let clamped = NSIntersectionRange(range, NSRange(location: 0, length: text.count))
+                guard clamped.length > 0 else { continue }
+                layoutManager.removeTemporaryAttribute(.underlineStyle, forCharacterRange: clamped)
+                layoutManager.removeTemporaryAttribute(.underlineColor, forCharacterRange: clamped)
+            }
+            underlinedDiagnostics = nil
+        }
+        guard !ranges.isEmpty else { return }
+        let style = NSUnderlineStyle([.thick, .patternDot]).rawValue
+        for range in ranges {
+            layoutManager.addTemporaryAttributes([.underlineStyle: style, .underlineColor: diagnosticUnderlineColor],
+                                                 forCharacterRange: range)
+        }
+        underlinedDiagnostics = (text, ranges)
+    }
+
+    private func clearDiagnosticUnderlines() {
+        underlinedDiagnostics = nil
+        guard let layoutManager else { return }
+        let all = NSRange(location: 0, length: (string as NSString).length)
+        layoutManager.removeTemporaryAttribute(.underlineStyle, forCharacterRange: all)
+        layoutManager.removeTemporaryAttribute(.underlineColor, forCharacterRange: all)
     }
 
     /// The analysis of the current source, reusing the cached result for this revision.

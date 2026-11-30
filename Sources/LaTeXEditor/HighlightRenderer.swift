@@ -33,19 +33,7 @@ final class HighlightRenderer {
             return
         }
 
-        var prefix = 0
-        while prefix < previous.count && prefix < text.count &&
-                previous[prefix] == text[prefix] {
-            prefix += 1
-        }
-        var oldEnd = previous.count
-        var newEnd = text.count
-        while oldEnd > prefix && newEnd > prefix &&
-                previous[oldEnd - 1] == text[newEnd - 1] {
-            oldEnd -= 1
-            newEnd -= 1
-        }
-        if prefix == previous.count && prefix == text.count { return }
+        guard let (prefix, oldEnd, newEnd) = changedSpan(from: previous, to: text) else { return }
 
         // Include an adjacent character because insertion can inherit its attributes.
         var start = max(0, prefix - 1)
@@ -99,5 +87,21 @@ final class HighlightRenderer {
         highlightedSource = text
         highlightedRanges = highlights
     }
+}
 
+/// The edited span between two snapshots: a shared prefix, then `previous[prefix..<oldEnd]`
+/// replaced by `text[prefix..<newEnd]`. Returns nil when the snapshots are equal.
+func changedSpan(from previous: [UInt16], to text: [UInt16]) -> (prefix: Int, oldEnd: Int, newEnd: Int)? {
+    var prefix = 0
+    while prefix < previous.count && prefix < text.count && previous[prefix] == text[prefix] {
+        prefix += 1
+    }
+    var oldEnd = previous.count
+    var newEnd = text.count
+    while oldEnd > prefix && newEnd > prefix && previous[oldEnd - 1] == text[newEnd - 1] {
+        oldEnd -= 1
+        newEnd -= 1
+    }
+    if prefix == previous.count && prefix == text.count { return nil }
+    return (prefix, oldEnd, newEnd)
 }

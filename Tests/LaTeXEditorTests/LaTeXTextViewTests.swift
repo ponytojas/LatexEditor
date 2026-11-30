@@ -506,3 +506,36 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     view.setSelectedRange(NSRange(location: 5, length: 0))
     #expect(view.rangeForUserCompletion.location == NSNotFound)
 }
+
+@MainActor
+@Test func diagnosticUnderlinesFollowProblemsAndDoNotSpread() throws {
+    let view = LaTeXTextView()
+    let layout = try #require(view.layoutManager)
+    func underlined(_ index: Int) -> Bool {
+        layout.temporaryAttribute(.underlineStyle, atCharacterIndex: index, effectiveRange: nil) != nil
+    }
+    // An unclosed group is marked from its brace to the end of the line.
+    view.setSource("😀 { text\nnext")
+    #expect(!underlined(3))
+    view.underlinesDiagnostics = true
+    #expect(underlined(3) && underlined(8) && !underlined(2) && !underlined(10))
+    #expect(view.string == "😀 { text\nnext")
+
+    // Closing the group removes the problem and its underline.
+    view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+    view.insertText("}", replacementRange: view.selectedRange())
+    #expect(!underlined(3) && !underlined(8))
+
+    // Typing right after an unexpected closing brace does not extend its underline.
+    view.setSource("a } b")
+    #expect(underlined(2) && !underlined(3))
+    view.setSelectedRange(NSRange(location: 3, length: 0))
+    view.insertText("x", replacementRange: view.selectedRange())
+    #expect(underlined(2) && !underlined(3))
+
+    view.setSource(#"\begin{itemize}"#)
+    #expect(underlined(0) && underlined(14))
+    view.underlinesDiagnostics = false
+    #expect(!underlined(0))
+    #expect(layout.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil) != nil)
+}

@@ -75,6 +75,7 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
         )
         // Labels and \bibitem keys come from the open document.
         editor.completesDocumentDefinitions = true
+        editor.underlinesDiagnostics = true
         editor.setSource(Self.sample)
         window.isReleasedWhenClosed = false
         installMenu()
