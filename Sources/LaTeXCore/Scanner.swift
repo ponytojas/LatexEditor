@@ -30,13 +30,16 @@ struct EnvironmentNameRange {
 struct ScanResult {
     var highlights: [LaTeXHighlight] = []
     var sections: [LaTeXSection] = []
+    var definitions: [LaTeXDefinition] = []
+    var diagnostics: [LaTeXDiagnostic] = []
     var protectedRanges: [NSRange] = []
     var commandRanges: [NSRange] = []
     var environmentRanges: [EnvironmentNameRange] = []
     var symbolRanges: [SymbolRange] = []
 
     var analysis: LaTeXAnalysis {
-        LaTeXAnalysis(highlights: highlights, sections: sections)
+        LaTeXAnalysis(highlights: highlights, sections: sections,
+                      definitions: definitions, diagnostics: diagnostics)
     }
 }
 
@@ -64,6 +67,11 @@ struct Scanner {
 
     func scan(includeCompletions: Bool = false) -> ScanResult {
         var result = ScanResult()
+        // Structure checks run only for analysis; completion scans skip them.
+        let checksStructure = !includeCompletions
+        var openGroups: [Int] = []
+        // Names stay as code-unit ranges until a diagnostic needs them.
+        var openEnvironments: [(name: NSRange, range: NSRange)] = []
         var index = 0
         while index < length {
             let c = codeUnits[index]
@@ -98,6 +106,29 @@ struct Scanner {
                    let range = environmentNameRange(afterCommand: index) {
                     result.environmentRanges.append(EnvironmentNameRange(range: range, opensEnvironment: command == "begin"))
                 }
+                if checksStructure, command == "label" || command == "bibitem",
+                   let name = definitionName(afterCommand: index, allowsOptional: command == "bibitem") {
+                    result.definitions.append(LaTeXDefinition(
+                        kind: command == "label" ? .label : .bibitem,
+                        name: substring(name), range: name))
+                }
+                if checksStructure, command == "begin" || command == "end",
+                   let name = environmentNameRange(afterCommand: index),
+                   NSMaxRange(name) < length, codeUnits[NSMaxRange(name)] == 125 {
+                    let range = NSRange(location: start, length: NSMaxRange(name) + 1 - start)
+                    if command == "begin" {
+                        openEnvironments.append((name, range))
+                    } else if let match = openEnvironments.lastIndex(where: { sameText($0.name, name) }) {
+                        for unclosed in openEnvironments[(match + 1)...] {
+                            result.diagnostics.append(LaTeXDiagnostic(
+                                kind: .unclosedEnvironment(substring(unclosed.name)), range: unclosed.range))
+                        }
+                        openEnvironments.removeSubrange(match...)
+                    } else {
+                        result.diagnostics.append(LaTeXDiagnostic(
+                            kind: .unexpectedEnvironmentEnd(substring(name)), range: range))
+                    }
+                }
                 if command == "verb", let end = verbEnd(from: index) {
                     add(.literal, index, end, to: &result, protected: includeCompletions, collectingCompletions: includeCompletions)
                     index = end
@@ -105,6 +136,11 @@ struct Scanner {
                     add(.groupDelimiter, environment.open, environment.open + 1, to: &result, collectingCompletions: includeCompletions)
                     add(.groupDelimiter, environment.bodyStart - 1, environment.bodyStart, to: &result, collectingCompletions: includeCompletions)
                     add(.literal, environment.bodyStart, environment.bodyEnd, to: &result, protected: includeCompletions, collectingCompletions: includeCompletions)
+                    if checksStructure && environment.bodyEnd == length,
+                       let begin = openEnvironments.popLast() {
+                        // The literal body runs to the end, so its \end is never scanned.
+                        result.diagnostics.append(LaTeXDiagnostic(kind: .unclosedLiteral(substring(begin.name)), range: begin.range))
+                    }
                     index = environment.bodyEnd
                 } else if !includeCompletions && sectionCommands.contains(command),
                           let section = section(command: command, start: start, afterCommand: index) {
@@ -114,6 +150,14 @@ struct Scanner {
             }
             if c == 123 || c == 125 {
                 add(.groupDelimiter, index, index + 1, to: &result, collectingCompletions: includeCompletions)
+                if checksStructure {
+                    if c == 123 {
+                        openGroups.append(index)
+                    } else if openGroups.popLast() == nil {
+                        result.diagnostics.append(LaTeXDiagnostic(
+                            kind: .unexpectedGroupClose, range: NSRange(location: index, length: 1)))
+                    }
+                }
             } else if c == 36 {
                 let end = index + ((index + 1 < length && codeUnits[index + 1] == 36) ? 2 : 1)
                 add(.mathDelimiter, index, end, to: &result, collectingCompletions: includeCompletions)
@@ -122,7 +166,43 @@ struct Scanner {
             }
             index += 1
         }
+        if checksStructure {
+            for group in openGroups {
+                result.diagnostics.append(LaTeXDiagnostic(kind: .unclosedGroup, range: NSRange(location: group, length: 1)))
+            }
+            for environment in openEnvironments {
+                result.diagnostics.append(LaTeXDiagnostic(
+                    kind: .unclosedEnvironment(substring(environment.name)), range: environment.range))
+            }
+            result.diagnostics.sort { $0.range.location < $1.range.location }
+        }
         return result
+    }
+
+    private func sameText(_ lhs: NSRange, _ rhs: NSRange) -> Bool {
+        lhs.length == rhs.length
+            && codeUnits[lhs.location..<NSMaxRange(lhs)].elementsEqual(codeUnits[rhs.location..<NSMaxRange(rhs)])
+    }
+
+    /// The key inside `\label{key}` or `\bibitem[optional]{key}`, excluding braces.
+    /// Keys containing groups, commands, comments or line breaks are not definitions.
+    private func definitionName(afterCommand: Int, allowsOptional: Bool) -> NSRange? {
+        var position = skipWhitespace(afterCommand)
+        if allowsOptional && position < length && codeUnits[position] == 91 {
+            guard let optional = group(at: position, open: 91, close: 93, stopAtParagraph: true) else { return nil }
+            position = skipWhitespace(optional.end)
+        }
+        guard position < length, codeUnits[position] == 123 else { return nil }
+        let start = position + 1
+        var end = start
+        while end < length {
+            let c = codeUnits[end]
+            if c == 125 { break }
+            if [10, 13, 37, 92, 123].contains(Int(c)) { return nil }
+            end += 1
+        }
+        guard end < length, end > start else { return nil }
+        return NSRange(location: start, length: end - start)
     }
 
     private func add(_ kind: LaTeXHighlight.Kind, _ start: Int, _ end: Int,

@@ -355,3 +355,41 @@ func closingEnvironmentsSkipsTerminatedTrailingAndEndNames(source: String) throw
         .completions(in: source, atUTF16Offset: 11).first { $0.label == "verbatim" })
     #expect(closing.applied(to: source)?.source == "\\begin{verbatim}\n\n\\end{verbatim}")
 }
+
+@Test func analysisCollectsLabelAndBibitemDefinitions() {
+    let source = #"""
+    \section{Título 😀}\label{sec:intro}
+    \label {eq:one} \label{sec:intro} \label{} \label{bad\x} % \label{commented}
+    \begin{verbatim}
+    \label{literal}
+    \end{verbatim}
+    \bibitem{doe2020} \bibitem[Doe et al.]{doe2021}
+    \label{unfinished
+    """#
+    let analysis = LaTeXAnalyzer().analyze(source)
+    #expect(analysis.labels == ["sec:intro", "eq:one"])
+    #expect(analysis.citationKeys == ["doe2020", "doe2021"])
+    let first = analysis.definitions[0]
+    #expect(first == LaTeXDefinition(kind: .label, name: "sec:intro",
+                                     range: (source as NSString).range(of: "sec:intro")))
+}
+
+@Test func diagnosticsReportGroupsEnvironmentsAndLiterals() {
+    func kinds(_ source: String) -> [LaTeXDiagnostic.Kind] {
+        LaTeXAnalyzer().analyze(source).diagnostics.map(\.kind)
+    }
+    #expect(kinds(#"\begin{document}{\textbf{ok}} \{ \} % } {"#
+        + "\n" + #"\verb|{| \end{document}"#).isEmpty)
+    #expect(kinds("a { b") == [.unclosedGroup])
+    #expect(kinds("a } b") == [.unexpectedGroupClose])
+    #expect(kinds(#"\begin{a}\begin{b}\end{a}"#) == [.unclosedEnvironment("b")])
+    #expect(kinds(#"\begin{a} \end{c} \end{a}"#) == [.unexpectedEnvironmentEnd("c")])
+    #expect(kinds(#"\begin{itemize}"#) == [.unclosedEnvironment("itemize")])
+    #expect(kinds(#"\begin{verbatim} { \end{itemize}"#) == [.unclosedLiteral("verbatim")])
+    #expect(kinds(#"\begin{verbatim} { \end{verbatim}"#).isEmpty)
+    #expect(kinds(#"\begin{equ"#) == [.unclosedGroup])
+
+    let source = "😀 }\n\\begin{x}"
+    let diagnostics = LaTeXAnalyzer().analyze(source).diagnostics
+    #expect(diagnostics.map(\.range) == [NSRange(location: 3, length: 1), NSRange(location: 5, length: 9)])
+}

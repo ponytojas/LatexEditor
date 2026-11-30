@@ -30,3 +30,7 @@ guard let environment = snippets.completions(in: opening, atUTF16Offset: opening
     .first(where: { $0.label == "equation" }),
     let closed = environment.applied(to: opening) else { fatalError("Missing environment completion") }
 precondition(closed.source == "\\begin{equation}\n\n\\end{equation}" && environment.kind == .environment)
+
+let structured = LaTeXAnalyzer().analyze(#"\label{sec:a}\bibitem{doe}\begin{itemize}"#)
+precondition(structured.labels == ["sec:a"] && structured.citationKeys == ["doe"])
+precondition(structured.diagnostics.map(\.kind) == [.unclosedEnvironment("itemize")])
