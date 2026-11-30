@@ -88,15 +88,24 @@ public final class LaTeXTextView: NSTextView {
     private let highlightRenderer = HighlightRenderer()
     private var cachedAnalysis: (revision: Int, source: String, analysis: LaTeXAnalysis, codeUnits: [UInt16])?
     private var cachedCompletions: (source: String, selection: NSRange, choices: [LaTeXCompletion])?
+    private lazy var completionListView: CompletionList = {
+        let list = CompletionList()
+        list.onAccept = { [weak self] choice in self?.acceptListed(choice) }
+        return list
+    }()
+    private var typingInsertion = false
+    private var applyingCompletion = false
 
     @objc public func undo(_ sender: Any?) {
         guard isEditable else { return }
+        hideCompletionList()
         breakUndoCoalescing()
         editorUndoManager.undo()
     }
 
     @objc public func redo(_ sender: Any?) {
         guard isEditable else { return }
+        hideCompletionList()
         editorUndoManager.redo()
     }
 
@@ -139,6 +148,7 @@ public final class LaTeXTextView: NSTextView {
     /// Replace the displayed snapshot when opening or externally changing a document.
     /// Clears this view's undo history and refreshes the outline without reporting a source edit.
     public func setSource(_ source: String) {
+        hideCompletionList()
         sourceRevision += 1
         cachedAnalysis = nil
         cachedCompletions = nil
@@ -165,9 +175,11 @@ public final class LaTeXTextView: NSTextView {
         cachedAnalysis = nil
         cachedCompletions = nil
         let revision = sourceRevision
+        let typed = typingInsertion
         let source = string
         reportCommittedSource(source)
         if revision == sourceRevision { refreshAnalysis(source) }
+        if revision == sourceRevision && !hasMarkedText() { updateCompletionListAfterEdit(typed: typed) }
     }
 
     private func reportCommittedSource(_ source: String) {
@@ -305,33 +317,123 @@ public final class LaTeXTextView: NSTextView {
         return first + second.filter { seen.insert($0).inserted }
     }
 
-    // MARK: System completion (Esc or Option-Esc)
+    // MARK: Completion list
 
-    /// The system completion list uses this view's choices. Choosing one applies it as
-    /// `applyCompletion(_:forSource:)` would; browsing the list does not change the text.
-    public override var rangeForUserCompletion: NSRange {
-        let choices = completions()
-        guard let range = choices.first?.replacementRange,
-              choices.allSatisfy({ $0.replacementRange == range }) else {
-            return NSRange(location: NSNotFound, length: 0)
+    /// Shows the view's choices on Esc (`complete(_:)`), and with `.whileTyping` also after
+    /// typing inside a command, environment name, label or citation key. Keyboard focus stays
+    /// in the view: Up and Down move, Return or Tab accept, Esc closes and typing filters.
+    /// A choice is never inserted without the user picking it.
+    public enum CompletionListMode: Sendable {
+        case off, onRequest, whileTyping
+    }
+
+    public var completionList: CompletionListMode = .off {
+        didSet { if completionList == .off { hideCompletionList() } }
+    }
+
+    public var isShowingCompletionList: Bool { completionListView.isVisible }
+
+    /// With `completionList` off, Esc keeps the standard NSTextView behavior.
+    public override func complete(_ sender: Any?) {
+        guard completionList != .off else { return super.complete(sender) }
+        presentCompletionList(requested: true)
+    }
+
+    public override func doCommand(by selector: Selector) {
+        if completionListView.isVisible {
+            switch selector {
+            case #selector(moveDown(_:)):
+                return completionListView.move(by: 1)
+            case #selector(moveUp(_:)):
+                return completionListView.move(by: -1)
+            case #selector(insertNewline(_:)), #selector(insertTab(_:)):
+                if let choice = completionListView.selected { return acceptListed(choice) }
+            case #selector(cancelOperation(_:)):
+                return hideCompletionList()
+            case #selector(deleteBackward(_:)), #selector(deleteForward(_:)):
+                break // The edit refilters the list.
+            default:
+                hideCompletionList()
+            }
+        } else if completionList != .off,
+                  selector == #selector(cancelOperation(_:)) || selector == #selector(complete(_:)) {
+            // Esc and Option-Esc open the list directly rather than relying on NSTextView routing.
+            return presentCompletionList(requested: true)
         }
-        return range
+        super.doCommand(by: selector)
     }
 
-    public override func completions(forPartialWordRange charRange: NSRange,
-                                     indexOfSelectedItem index: UnsafeMutablePointer<Int>) -> [String]? {
+    public override func mouseDown(with event: NSEvent) {
+        hideCompletionList()
+        super.mouseDown(with: event)
+    }
+
+    public override func resignFirstResponder() -> Bool {
+        hideCompletionList()
+        return super.resignFirstResponder()
+    }
+
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        hideCompletionList()
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    public override func insertText(_ string: Any, replacementRange: NSRange) {
+        let wasTyping = typingInsertion
+        typingInsertion = !applyingCompletion
+        defer { typingInsertion = wasTyping }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    private func presentCompletionList(requested: Bool) {
         let choices = completions()
-        guard choices.first?.replacementRange == charRange else { return nil }
-        index.pointee = 0
-        return choices.map(\.label)
+        guard let first = choices.first else {
+            hideCompletionList()
+            if requested { NSSound.beep() }
+            return
+        }
+        // While typing, stay quiet once the text already matches every choice.
+        if !requested {
+            let typed = (string as NSString).substring(with: first.replacementRange)
+            if choices.allSatisfy({ $0.label == typed }) { return hideCompletionList() }
+        }
+        let caret = firstRect(forCharacterRange: NSRange(location: first.replacementRange.location, length: 0),
+                              actualRange: nil)
+        completionListView.show(choices, below: caret, in: window)
     }
 
-    public override func insertCompletion(_ word: String, forPartialWordRange charRange: NSRange,
-                                          movement: Int, isFinal flag: Bool) {
-        guard flag, movement != NSCancelTextMovement,
-              let choice = completions().first(where: { $0.label == word && $0.replacementRange == charRange })
-        else { return }
+    /// After an edit, refilter an open list, or open one when typing could start a completion.
+    private func updateCompletionListAfterEdit(typed: Bool) {
+        if completionListView.isVisible {
+            presentCompletionList(requested: false)
+        } else if typed, completionList == .whileTyping, mayStartCompletion() {
+            presentCompletionList(requested: false)
+        }
+    }
+
+    /// A cheap check before scanning: the caret follows `\`, `{` or `,` with no whitespace between.
+    private func mayStartCompletion() -> Bool {
+        let selection = selectedRange()
+        guard selection.length == 0 else { return false }
+        let text = string as NSString
+        var index = selection.location - 1
+        let limit = max(0, selection.location - 128)
+        while index >= limit {
+            let c = text.character(at: index)
+            if c == 92 || c == 123 || c == 44 { return true }
+            if c == 32 || c == 9 || c == 10 || c == 13 || c == 125 || c == 37 { return false }
+            index -= 1
+        }
+        return false
+    }
+
+    private func acceptListed(_ choice: LaTeXCompletion) {
+        hideCompletionList()
         applyCompletion(choice, forSource: string)
+    }
+
+    private func hideCompletionList() {
+        if completionListView.isVisible { completionListView.hide() }
     }
 
     /// Apply a choice only if the source, insertion point and current provider still match.
@@ -350,8 +452,11 @@ public final class LaTeXTextView: NSTextView {
         let inserted = NSRange(location: completion.replacementRange.location,
                                length: (completion.insertedText as NSString).length)
         let expectedLength = (source as NSString).length - completion.replacementRange.length + inserted.length
+        hideCompletionList()
         breakUndoCoalescing()
+        applyingCompletion = true
         insertText(completion.insertedText, replacementRange: completion.replacementRange)
+        applyingCompletion = false
         breakUndoCoalescing()
         let text = string as NSString
         guard sourceRevision == revision + 1, text.length == expectedLength,

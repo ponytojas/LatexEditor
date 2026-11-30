@@ -76,6 +76,7 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
         // Labels and \bibitem keys come from the open document.
         editor.completesDocumentDefinitions = true
         editor.underlinesDiagnostics = true
+        editor.completionList = .whileTyping
         editor.setSource(Self.sample)
         window.isReleasedWhenClosed = false
         installMenu()
@@ -239,8 +240,8 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
     An equation with inline math: $E = mc^2$.
 
     \section{Try completion}
-    % Place the caret after the first letters of a command or argument, then press Esc
-    % or click Complete. Reference and citation keys come from this document.
+    % Type a command, environment name, reference or citation to see suggestions.
+    % Use Up and Down, then Return or Tab; Esc closes or reopens the list.
 
     \begin{equation}\label{eq:pythagoras}
     a^2 + b^2 = c^2

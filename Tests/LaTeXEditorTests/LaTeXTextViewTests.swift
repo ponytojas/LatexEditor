@@ -481,30 +481,79 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
 }
 
 @MainActor
-@Test func systemCompletionListsChoicesAndAppliesOnlyFinalSelection() throws {
-    _ = NSApplication.shared
+@Test func requestedCompletionListNavigatesAcceptsAndCancels() throws {
     let view = LaTeXTextView()
     view.completionProvider = LaTeXCompletionProvider(commands: LaTeXCompletionProvider.snippetCommands)
-    view.setSource("😀 \\sub")
-    view.setSelectedRange(NSRange(location: 7, length: 0))
-    let range = view.rangeForUserCompletion
-    #expect(range == NSRange(location: 3, length: 4))
-    var index = -1
-    let words = try #require(view.completions(forPartialWordRange: range, indexOfSelectedItem: &index))
-    #expect(words == ["\\subsection", "\\subsubsection"])
-    #expect(index == 0)
+    view.completionList = .onRequest
+    view.setSource("😀 \\su")
+    view.setSelectedRange(NSRange(location: 6, length: 0))
 
-    view.insertCompletion("\\subsubsection", forPartialWordRange: range, movement: NSDownTextMovement, isFinal: false)
-    #expect(view.string == "😀 \\sub")
-    view.insertCompletion("\\subsection", forPartialWordRange: range, movement: NSCancelTextMovement, isFinal: true)
-    #expect(view.string == "😀 \\sub")
-    view.insertCompletion("\\subsection", forPartialWordRange: range, movement: NSReturnTextMovement, isFinal: true)
-    #expect(view.string == "😀 \\subsection{}")
-    #expect(view.selectedRange() == NSRange(location: 15, length: 0))
+    view.complete(nil)
+    #expect(view.isShowingCompletionList)
+    view.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(!view.isShowingCompletionList)
+    #expect(view.string == "😀 \\su")
 
-    view.setSource("plain text")
+    // Choices are \\subsection, \\subsubsection and \\supercite.
+    view.complete(nil)
+    view.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    view.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    view.doCommand(by: #selector(NSResponder.moveUp(_:)))
+    view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    #expect(!view.isShowingCompletionList)
+    #expect(view.string == "😀 \\subsubsection{}")
+    #expect(view.selectedRange() == NSRange(location: 18, length: 0))
+
+    // Typing a plain character does not open the list in this mode.
+    view.insertText("x", replacementRange: view.selectedRange())
+    #expect(!view.isShowingCompletionList)
+}
+
+@MainActor
+@Test func completionListOpensWhileTypingAndNeverInsertsOnItsOwn() throws {
+    let view = LaTeXTextView()
+    view.completionList = .whileTyping
+    view.setSource("Text ")
+    func type(_ text: String) {
+        for character in text {
+            view.insertText(String(character), replacementRange: view.selectedRange())
+        }
+    }
     view.setSelectedRange(NSRange(location: 5, length: 0))
-    #expect(view.rangeForUserCompletion.location == NSNotFound)
+    type("plain words")
+    #expect(!view.isShowingCompletionList)
+
+    type(" \\sectio")
+    #expect(view.isShowingCompletionList)
+    #expect(view.string == "Text plain words \\sectio")
+    // Typing the whole name closes the list; nothing was inserted for the user.
+    type("n")
+    #expect(!view.isShowingCompletionList)
+    #expect(view.string == "Text plain words \\section")
+
+    type(" \\su")
+    #expect(view.isShowingCompletionList)
+    view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+    #expect(view.isShowingCompletionList)
+    type(" ")
+    #expect(!view.isShowingCompletionList)
+
+    type("\\sub")
+    #expect(view.isShowingCompletionList)
+    view.doCommand(by: #selector(NSResponder.moveLeft(_:)))
+    #expect(!view.isShowingCompletionList)
+    type("s")
+    view.undo(nil)
+    #expect(!view.isShowingCompletionList)
+}
+
+@MainActor
+@Test func completionListIsOffByDefault() {
+    let view = LaTeXTextView()
+    view.setSource("\\su")
+    view.setSelectedRange(NSRange(location: 3, length: 0))
+    view.insertText("b", replacementRange: view.selectedRange())
+    #expect(!view.isShowingCompletionList)
 }
 
 @MainActor
@@ -538,4 +587,17 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     view.underlinesDiagnostics = false
     #expect(!underlined(0))
     #expect(layout.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil) != nil)
+}
+
+@MainActor
+@Test func escapeCommandOpensTheCompletionList() {
+    let view = LaTeXTextView()
+    view.completionList = .onRequest
+    view.setSource("\\su")
+    view.setSelectedRange(NSRange(location: 3, length: 0))
+    view.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(view.isShowingCompletionList)
+    view.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(!view.isShowingCompletionList)
+    #expect(view.string == "\\su")
 }
