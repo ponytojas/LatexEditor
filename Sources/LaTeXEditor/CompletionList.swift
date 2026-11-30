@@ -9,6 +9,12 @@ final class CompletionList: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private(set) var choices: [LaTeXCompletion] = []
     private(set) var selectedIndex = 0
     var onAccept: ((LaTeXCompletion) -> Void)?
+    var strings = LaTeXStrings.english {
+        didSet {
+            table.setAccessibilityLabel(strings.completionListLabel)
+            table.reloadData()
+        }
+    }
 
     private var panel: NSPanel?
     private let table = NSTableView()
@@ -69,13 +75,13 @@ final class CompletionList: NSObject, NSTableViewDataSource, NSTableViewDelegate
             .font: NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
             .foregroundColor: NSColor.labelColor,
         ])
-        text.append(NSAttributedString(string: "  " + Self.name(of: choice.kind), attributes: [
+        text.append(NSAttributedString(string: "  " + strings.completionKind(choice.kind), attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
             .foregroundColor: NSColor.secondaryLabelColor,
         ]))
         let field = NSTextField(labelWithAttributedString: text)
         field.lineBreakMode = .byTruncatingTail
-        field.setAccessibilityLabel("\(choice.label), \(Self.name(of: choice.kind))")
+        field.setAccessibilityLabel("\(choice.label), \(strings.completionKind(choice.kind))")
         return field
     }
 
@@ -110,7 +116,7 @@ final class CompletionList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         table.delegate = self
         table.target = self
         table.action = #selector(clicked)
-        table.setAccessibilityLabel("Completions")
+        table.setAccessibilityLabel(strings.completionListLabel)
 
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -139,17 +145,8 @@ final class CompletionList: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private func announceSelection() {
         guard let selected, let panel, panel.isVisible else { return }
         NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [
-            .announcement: "\(selected.label), \(selectedIndex + 1) of \(choices.count)",
+            .announcement: strings.completionAnnouncement(selected.label, selectedIndex + 1, choices.count),
             .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
-    }
-
-    static func name(of kind: LaTeXCompletion.Kind) -> String {
-        switch kind {
-        case .command: "command"
-        case .environment: "environment"
-        case .label: "label"
-        case .citation: "citation"
-        }
     }
 }

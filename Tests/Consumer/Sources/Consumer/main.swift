@@ -34,3 +34,4 @@ precondition(closed.source == "\\begin{equation}\n\n\\end{equation}" && environm
 let structured = LaTeXAnalyzer().analyze(#"\label{sec:a}\bibitem{doe}\begin{itemize}"#)
 precondition(structured.labels == ["sec:a"] && structured.citationKeys == ["doe"])
 precondition(structured.diagnostics.map(\.kind) == [.unclosedEnvironment("itemize")])
+precondition(LaTeXStrings.preferred(for: ["es"]).diagnostic(.unclosedGroup) == "Llave sin cerrar")

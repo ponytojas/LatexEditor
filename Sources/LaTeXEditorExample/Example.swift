@@ -172,7 +172,7 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
         let text = editor.string as NSString
         for diagnostic in diagnostics {
             let line = 1 + text.substring(to: diagnostic.range.location).utf16.filter { $0 == 10 }.count
-            let item = NSMenuItem(title: "Line \(line): \(Self.describe(diagnostic.kind))", action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: "Line \(line): \(editor.strings.diagnostic(diagnostic.kind))", action: nil, keyEquivalent: "")
             problems.menu?.addItem(item)
         }
         problems.isEnabled = !diagnostics.isEmpty
@@ -187,16 +187,6 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
         window.makeFirstResponder(editor)
     }
 
-    private static func describe(_ kind: LaTeXDiagnostic.Kind) -> String {
-        switch kind {
-        case .unclosedGroup: "Unclosed brace"
-        case .unexpectedGroupClose: "Unexpected closing brace"
-        case .unclosedEnvironment(let name): "\\begin{\(name)} is not closed"
-        case .unexpectedEnvironmentEnd(let name): "\\end{\(name)} has no matching \\begin"
-        case .unclosedLiteral(let name): "\(name) runs to the end of the document"
-        }
-    }
-
     @objc private func showCompletions(_ sender: NSButton) {
         let source = editor.string
         let menu = NSMenu()
@@ -206,7 +196,7 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
             return
         }
         for completion in completions {
-            let item = NSMenuItem(title: "\(completion.label) — \(Self.name(of: completion.kind))",
+            let item = NSMenuItem(title: "\(completion.label) — \(editor.strings.completionKind(completion.kind))",
                                   action: #selector(acceptCompletion), keyEquivalent: "")
             item.target = self
             item.representedObject = (completion, source)
@@ -219,15 +209,6 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
         guard let (completion, source) = sender.representedObject as? (LaTeXCompletion, String) else { return }
         window.makeFirstResponder(editor)
         _ = editor.applyCompletion(completion, forSource: source)
-    }
-
-    private static func name(of kind: LaTeXCompletion.Kind) -> String {
-        switch kind {
-        case .command: "Command"
-        case .environment: "Environment"
-        case .label: "Label"
-        case .citation: "Citation"
-        }
     }
 
     private static let sample = #"""

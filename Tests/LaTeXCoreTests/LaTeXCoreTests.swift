@@ -412,3 +412,17 @@ func closingEnvironmentsSkipsTerminatedTrailingAndEndNames(source: String) throw
     ])
     #expect(invalid.completions(in: "\\o", atUTF16Offset: 2).map(\.label) == ["\\ok"])
 }
+
+@Test func builtInStringsFollowPreferredLanguagesAndCanBeReplaced() {
+    #expect(LaTeXStrings.preferred(for: ["es-ES"]).completionKind(.environment) == "entorno")
+    #expect(LaTeXStrings.preferred(for: ["fr", "es"]).completionListLabel == "Sugerencias")
+    #expect(LaTeXStrings.preferred(for: ["fr"]).completionListLabel == "Completions")
+    #expect(LaTeXStrings.preferred(for: ["en-GB", "es"]).completionKind(.citation) == "citation")
+    #expect(LaTeXStrings.spanish.diagnostic(.unclosedEnvironment("itemize")) == "\\begin{itemize} no está cerrado")
+    #expect(LaTeXStrings.english.completionAnnouncement("\\section", 2, 5) == "\\section, 2 of 5")
+
+    var custom = LaTeXStrings.english
+    custom.completionKind = { _ in "item" }
+    #expect(custom.completionKind(.label) == "item")
+    #expect(custom.diagnostic(.unclosedGroup) == "Unclosed brace")
+}

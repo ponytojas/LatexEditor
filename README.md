@@ -87,6 +87,17 @@ current document's keys to completion with
 Checks are lexical: macros that redefine grouping or environments can produce
 findings that TeX accepts.
 
+`LaTeXStrings` holds user-facing text for completion kinds, diagnostics and the
+editor's completion list. English and Spanish are built into the code, so a
+host does not need to ship a resource bundle. `LaTeXStrings.preferred()`
+follows the app's localization, and every value can be replaced:
+
+```swift
+var strings = LaTeXStrings.preferred()
+strings.completionKind = { kind in kind == .citation ? "reference" : LaTeXStrings.english.completionKind(kind) }
+let message = strings.diagnostic(.unclosedEnvironment("itemize"))
+```
+
 Ranges and cursor offsets are measured in UTF-16 units. Use a result with the exact text snapshot passed to the API. Hosts own rendering, undo, persistence, and compilation.
 
 The core currently scans the whole document. It recognizes common LaTeX syntax and standard sectioning commands using lexical rules. Section titles retain LaTeX source syntax. Features that depend on macro expansion, custom category codes, or project-wide state require additional support.
@@ -107,7 +118,7 @@ func makeEditor() -> LaTeXTextView {
 }
 ```
 
-Embed the view as the document view of an `NSScrollView`. Use `onSectionsChanged` to get the current outline when subscribing and whenever its sections change. `onDiagnosticsChanged` reports structure problems the same way. Set `underlinesDiagnostics` to mark them with a dotted underline in `diagnosticUnderlineColor`; an unclosed brace is marked to the end of its line. Underlines are temporary layout attributes, like highlighting, and do not change the text or undo history. Use `onSourceChanged` to observe committed edits. Configure `colorForHighlight` and `completionProvider` to set the highlighting palette and completion catalogs. The host presents choices from `completions()` and applies a chosen edit with `applyCompletion(_:forSource:)`, passing the source snapshot used to present it. After the edit, the view selects the completion's `selectionInInsertedText`; `onSourceChanged` is delivered before that selection is set. Set `completionList` to `.onRequest` to show the same choices in a built-in list on Esc or Option-Esc, or to `.whileTyping` to also open it while typing a command, environment name, label or citation key. Keyboard focus stays in the editor: Up and Down move, Return or Tab accept, Esc closes, and typing filters. The list never inserts a choice on its own, and `isShowingCompletionList` reports whether it is open. It is `.off` by default. After a completion with `tabStops`, Tab moves to each stop in turn while the insertion point stays inside the inserted text; the stops follow edits and are forgotten after undo, a click, or `setSource(_:)`. Set `completesDocumentDefinitions` to also offer the labels and `\bibitem` keys defined in the current source.
+Embed the view as the document view of an `NSScrollView`. Use `onSectionsChanged` to get the current outline when subscribing and whenever its sections change. `onDiagnosticsChanged` reports structure problems the same way. Set `underlinesDiagnostics` to mark them with a dotted underline in `diagnosticUnderlineColor`; an unclosed brace is marked to the end of its line. Underlines are temporary layout attributes, like highlighting, and do not change the text or undo history. Use `onSourceChanged` to observe committed edits. Configure `colorForHighlight` and `completionProvider` to set the highlighting palette and completion catalogs. The host presents choices from `completions()` and applies a chosen edit with `applyCompletion(_:forSource:)`, passing the source snapshot used to present it. After the edit, the view selects the completion's `selectionInInsertedText`; `onSourceChanged` is delivered before that selection is set. Set `completionList` to `.onRequest` to show the same choices in a built-in list on Esc or Option-Esc, or to `.whileTyping` to also open it while typing a command, environment name, label or citation key. Keyboard focus stays in the editor: Up and Down move, Return or Tab accept, Esc closes, and typing filters. The list never inserts a choice on its own, and `isShowingCompletionList` reports whether it is open. Its text comes from the view's `strings`. It is `.off` by default. After a completion with `tabStops`, Tab moves to each stop in turn while the insertion point stays inside the inserted text; the stops follow edits and are forgotten after undo, a click, or `setSource(_:)`. Set `completesDocumentDefinitions` to also offer the labels and `\bibitem` keys defined in the current source.
 
 The view uses TextKit 1 temporary layout attributes for highlighting. Its analysis runs on the main actor over the full current snapshot. Each view has its own undo history. Standard AppKit Undo and Redo act on the focused editor. Accepting a completion creates a separate undo step from the text already typed. Calling `setSource(_:)` clears that history when replacing the snapshot. Host apps own their window, persistence, and completion UI.
 

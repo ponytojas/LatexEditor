@@ -90,6 +90,7 @@ public final class LaTeXTextView: NSTextView {
     private var cachedCompletions: (source: String, selection: NSRange, choices: [LaTeXCompletion])?
     private lazy var completionListView: CompletionList = {
         let list = CompletionList()
+        list.strings = strings
         list.onAccept = { [weak self] choice in self?.acceptListed(choice) }
         return list
     }()
@@ -338,6 +339,12 @@ public final class LaTeXTextView: NSTextView {
     }
 
     public var isShowingCompletionList: Bool { completionListView.isVisible }
+
+    /// Text for the completion list and its VoiceOver announcements. Defaults to the
+    /// built-in strings matching the app's localization.
+    public var strings = LaTeXStrings.preferred() {
+        didSet { completionListView.strings = strings }
+    }
 
     /// With `completionList` off, Esc keeps the standard NSTextView behavior.
     public override func complete(_ sender: Any?) {
