@@ -8,7 +8,7 @@ Add the package to your `Package.swift` and select the `LaTeXCore` product, plus
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/ponytojas/LatexEditor.git", from: "0.1.0"),
+    .package(url: "https://github.com/ponytojas/LatexEditor.git", from: "0.2.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -59,6 +59,18 @@ let citationSuggestions = provider.completions(in: citation, atUTF16Offset: care
 
 Citation edits replace the key at the caret and preserve adjacent keys, commas,
 and whitespace. The package does not load project files or index bibliographies.
+
+Hosts can describe their keys with `labelDetails` and `citationDetails`, such as
+a section title or a bibliography entry's authors and title. A custom
+`LaTeXCommand` can carry a `detail` too. Each `LaTeXCompletion` exposes it as
+`detail`, and the editor's completion list shows it beside the label:
+
+```swift
+let described = LaTeXCompletionProvider(
+    citationKeys: ["knuth1984"],
+    citationDetails: ["knuth1984": "Knuth — Literate Programming"]
+)
+```
 
 Each completion has a `kind` (`.command`, `.environment`, `.label` or
 `.citation`) and a `selectionInInsertedText`, the UTF-16 selection relative to

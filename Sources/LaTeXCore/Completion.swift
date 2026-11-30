@@ -11,10 +11,13 @@ public struct LaTeXCommand: Equatable, Sendable {
     /// Later insertion points, as UTF-16 offsets in `insertedText`, visited in order with Tab.
     /// An offset outside the text or inside a scalar makes the provider omit this command.
     public let tabStops: [Int]
+    /// Optional text shown next to the command, such as what it does.
+    public let detail: String?
 
     public init(name: String, insertedText: String? = nil, selectionInInsertedText: NSRange? = nil,
-                tabStops: [Int] = []) {
+                tabStops: [Int] = [], detail: String? = nil) {
         self.name = name
+        self.detail = detail
         let text = insertedText ?? "\\" + name
         self.insertedText = text
         self.selectionInInsertedText = selectionInInsertedText
@@ -41,10 +44,14 @@ public struct LaTeXCompletion: Equatable, Sendable {
     /// Later insertion points, as UTF-16 offsets in `insertedText`, for moving through a
     /// snippet with Tab after the initial selection. Empty for plain completions.
     public let tabStops: [Int]
+    /// Optional text to show beside the label, such as a bibliography entry's title.
+    public let detail: String?
 
     public init(label: String, replacementRange: NSRange, insertedText: String,
-                kind: Kind = .command, selectionInInsertedText: NSRange? = nil, tabStops: [Int] = []) {
+                kind: Kind = .command, selectionInInsertedText: NSRange? = nil, tabStops: [Int] = [],
+                detail: String? = nil) {
         self.label = label
+        self.detail = detail
         self.replacementRange = replacementRange
         self.insertedText = insertedText
         self.kind = kind
@@ -101,6 +108,10 @@ public struct LaTeXCompletionProvider: Sendable {
     public var labels: [String]
     /// Bibliography keys offered for citation commands, supplied by the host.
     public var citationKeys: [String]
+    /// Optional detail for each label, such as the title of the section it names.
+    public var labelDetails: [String: String]
+    /// Optional detail for each citation key, such as the entry's authors and title.
+    public var citationDetails: [String: String]
     /// When true, completing an unfinished `\begin{name` at the end of its line also inserts
     /// the closing brace, an empty body line and `\end{name}`, using the document's line
     /// ending and the `\begin` line's indentation. The insertion point moves to the body.
@@ -110,11 +121,15 @@ public struct LaTeXCompletionProvider: Sendable {
                 environments: [String] = Self.defaultEnvironments,
                 labels: [String] = [],
                 citationKeys: [String] = [],
+                labelDetails: [String: String] = [:],
+                citationDetails: [String: String] = [:],
                 closesEnvironments: Bool = false) {
         self.commands = commands
         self.environments = environments
         self.labels = labels
         self.citationKeys = citationKeys
+        self.labelDetails = labelDetails
+        self.citationDetails = citationDetails
         self.closesEnvironments = closesEnvironments
     }
 
@@ -134,9 +149,11 @@ public struct LaTeXCompletionProvider: Sendable {
             let prefix = text.substring(with: NSRange(location: range.location, length: offset - range.location))
             let candidates = argument.kind == .reference ? labels : citationKeys
             let kind: LaTeXCompletion.Kind = argument.kind == .reference ? .label : .citation
+            let details = argument.kind == .reference ? labelDetails : citationDetails
             return candidates
                 .filter { $0.hasPrefix(prefix) }
-                .map { LaTeXCompletion(label: $0, replacementRange: range, insertedText: $0, kind: kind) }
+                .map { LaTeXCompletion(label: $0, replacementRange: range, insertedText: $0, kind: kind,
+                                       detail: details[$0]) }
                 .sorted { $0.label < $1.label }
         }
         if let environment = result.environmentRanges.first(where: {
@@ -197,12 +214,13 @@ public struct LaTeXCompletionProvider: Sendable {
             .map { command in
                 let plain = "\\" + command.name
                 if hasArgument && command.insertedText.hasPrefix(plain) && command.insertedText != plain {
-                    return LaTeXCompletion(label: plain, replacementRange: replacementRange, insertedText: plain)
+                    return LaTeXCompletion(label: plain, replacementRange: replacementRange, insertedText: plain,
+                                           detail: command.detail)
                 }
                 return LaTeXCompletion(label: plain, replacementRange: replacementRange,
                                        insertedText: command.insertedText,
                                        selectionInInsertedText: command.selectionInInsertedText,
-                                       tabStops: command.tabStops)
+                                       tabStops: command.tabStops, detail: command.detail)
             }
             .sorted { $0.label < $1.label }
     }

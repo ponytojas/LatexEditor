@@ -426,3 +426,26 @@ func closingEnvironmentsSkipsTerminatedTrailingAndEndNames(source: String) throw
     #expect(custom.completionKind(.label) == "item")
     #expect(custom.diagnostic(.unclosedGroup) == "Unclosed brace")
 }
+
+@Test func completionsCarryHostDetails() throws {
+    let provider = LaTeXCompletionProvider(
+        commands: [LaTeXCommand(name: "todo", insertedText: "\\todo{}",
+                                selectionInInsertedText: NSRange(location: 6, length: 0), detail: "Margin note")],
+        labels: ["sec:intro", "sec:other"], citationKeys: ["doe2020"],
+        labelDetails: ["sec:intro": "Introducción 😀"], citationDetails: ["doe2020": "Doe — A Title"]
+    )
+    let labels = provider.completions(in: #"\ref{sec"#, atUTF16Offset: 8)
+    #expect(labels.map(\.detail) == ["Introducción 😀", nil])
+    let cite = try #require(provider.completions(in: #"\cite{d"#, atUTF16Offset: 7).first)
+    #expect(cite.detail == "Doe — A Title")
+    let todo = try #require(provider.completions(in: #"\to"#, atUTF16Offset: 3).first)
+    #expect(todo.detail == "Margin note" && todo.insertedText == "\\todo{}")
+    // The plain fallback before an existing argument keeps the detail.
+    let plain = try #require(provider.completions(in: #"\to{x}"#, atUTF16Offset: 3).first)
+    #expect(plain.detail == "Margin note" && plain.insertedText == "\\todo")
+
+    let base = LaTeXCompletion(label: "x", replacementRange: NSRange(location: 0, length: 0), insertedText: "x")
+    #expect(base.detail == nil)
+    #expect(base != LaTeXCompletion(label: "x", replacementRange: NSRange(location: 0, length: 0),
+                                    insertedText: "x", detail: "d"))
+}

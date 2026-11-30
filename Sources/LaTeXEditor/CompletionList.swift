@@ -34,7 +34,7 @@ final class CompletionList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         guard let parent, parent.isVisible else { return }
         let panel = self.panel ?? makePanel()
         let height = rowHeight * CGFloat(min(choices.count, maximumRows)) + 8
-        let width = max(240, min(420, widestLabel() + 120))
+        let width = max(240, min(520, widestLabel() + 120))
         var frame = NSRect(x: caret.minX, y: caret.minY - height - 2, width: width, height: height)
         if let screen = parent.screen?.visibleFrame {
             if frame.minY < screen.minY { frame.origin.y = caret.maxY + 2 }
@@ -75,13 +75,14 @@ final class CompletionList: NSObject, NSTableViewDataSource, NSTableViewDelegate
             .font: NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
             .foregroundColor: NSColor.labelColor,
         ])
-        text.append(NSAttributedString(string: "  " + strings.completionKind(choice.kind), attributes: [
+        text.append(NSAttributedString(string: "  " + (choice.detail ?? strings.completionKind(choice.kind)), attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
             .foregroundColor: NSColor.secondaryLabelColor,
         ]))
         let field = NSTextField(labelWithAttributedString: text)
         field.lineBreakMode = .byTruncatingTail
-        field.setAccessibilityLabel("\(choice.label), \(strings.completionKind(choice.kind))")
+        field.setAccessibilityLabel([choice.label, choice.detail, strings.completionKind(choice.kind)]
+            .compactMap { $0 }.joined(separator: ", "))
         return field
     }
 
@@ -139,7 +140,11 @@ final class CompletionList: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     private func widestLabel() -> CGFloat {
         let font = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        return choices.prefix(50).map { ($0.label as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let detailFont = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        return choices.prefix(50).map { choice in
+            (choice.label as NSString).size(withAttributes: [.font: font]).width
+                + ((choice.detail ?? "") as NSString).size(withAttributes: [.font: detailFont]).width
+        }.max() ?? 0
     }
 
     private func announceSelection() {

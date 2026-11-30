@@ -680,3 +680,16 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     #expect(view.isShowingCompletionList)
     #expect(view.string == "\\su")
 }
+
+@MainActor
+@Test func documentDefinitionsUseHostDetails() throws {
+    let view = LaTeXTextView()
+    view.completesDocumentDefinitions = true
+    view.completionProvider = LaTeXCompletionProvider(labelDetails: ["sec:intro": "Intro"])
+    let source = #"\section{Intro}\label{sec:intro} \ref{s"#
+    view.setSource(source)
+    view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
+    let choice = try #require(view.completions().first)
+    #expect(choice.label == "sec:intro" && choice.detail == "Intro")
+    #expect(view.applyCompletion(choice, forSource: source))
+}

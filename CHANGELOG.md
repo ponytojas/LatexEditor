@@ -7,6 +7,24 @@ Ranges and offsets are UTF-16 code units throughout.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- Optional detail text for completions:
+  - `LaTeXCompletion.detail` and `LaTeXCommand(detail:)`.
+  - `LaTeXCompletionProvider.labelDetails` and `citationDetails`, which
+    hosts fill with, for example, section titles or bibliography entries.
+  - The built-in completion list shows a choice's detail in place of its
+    kind, and VoiceOver reads both.
+
+### Compatibility notes
+
+- `LaTeXCompletion` equality now includes `detail`.
+- The `LaTeXCommand`, `LaTeXCompletion` and `LaTeXCompletionProvider`
+  initializers gained a defaulted parameter. Source compatible, not binary
+  compatible.
+
 ## [0.1.0] - 2026-11-30
 
 First tagged release.
@@ -78,5 +96,6 @@ First tagged release.
   only their executable into an app bundle do not need to ship a package
   resource bundle.
 
-[Unreleased]: https://github.com/ponytojas/LatexEditor/compare/0.1.0...HEAD
+[Unreleased]: https://github.com/ponytojas/LatexEditor/compare/0.2.0...HEAD
+[0.2.0]: https://github.com/ponytojas/LatexEditor/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/ponytojas/LatexEditor/releases/tag/0.1.0

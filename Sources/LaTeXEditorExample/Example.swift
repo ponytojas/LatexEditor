@@ -77,7 +77,9 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
         editor.completesDocumentDefinitions = true
         editor.underlinesDiagnostics = true
         editor.completionList = .whileTyping
+        editor.onSourceChanged = { [weak self] _ in self?.updateCompletionDetails() }
         editor.setSource(Self.sample)
+        updateCompletionDetails()
         window.isReleasedWhenClosed = false
         installMenu()
         window.title = "LaTeX Editor Example"
@@ -138,11 +140,39 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
         do {
             let source = try String(contentsOf: url, encoding: .utf8)
             editor.setSource(source)
+            updateCompletionDetails()
             window.title = "\(url.lastPathComponent) — LaTeX Editor Example"
             window.makeFirstResponder(editor)
         } catch {
             NSAlert(error: error).beginSheetModal(for: window)
         }
+    }
+
+    /// A host can describe its labels and citation keys. This sample uses the enclosing
+    /// section title for each label and the text after each \bibitem key.
+    private func updateCompletionDetails() {
+        let source = editor.string
+        let text = source as NSString
+        let analysis = LaTeXAnalyzer().analyze(source)
+        var labels: [String: String] = [:]
+        var citations: [String: String] = [:]
+        for definition in analysis.definitions {
+            switch definition.kind {
+            case .label:
+                if let section = analysis.sections.last(where: { $0.range.location < definition.range.location }) {
+                    labels[definition.name] = section.title
+                }
+            case .bibitem:
+                let line = text.lineRange(for: NSRange(location: definition.range.location, length: 0))
+                let afterKey = NSMaxRange(definition.range) + 1
+                guard afterKey < NSMaxRange(line) else { continue }
+                let rest = text.substring(with: NSRange(location: afterKey, length: NSMaxRange(line) - afterKey))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rest.isEmpty { citations[definition.name] = rest }
+            }
+        }
+        editor.completionProvider.labelDetails = labels
+        editor.completionProvider.citationDetails = citations
     }
 
     private func updateOutline(_ sections: [LaTeXSection]) {
@@ -196,7 +226,7 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
             return
         }
         for completion in completions {
-            let item = NSMenuItem(title: "\(completion.label) — \(editor.strings.completionKind(completion.kind))",
+            let item = NSMenuItem(title: "\(completion.label) — \(completion.detail ?? editor.strings.completionKind(completion.kind))",
                                   action: #selector(acceptCompletion), keyEquivalent: "")
             item.target = self
             item.representedObject = (completion, source)
