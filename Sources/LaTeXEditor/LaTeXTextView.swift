@@ -326,7 +326,7 @@ public final class LaTeXTextView: NSTextView {
 
     // MARK: Completion list
 
-    /// Shows the view's choices on Esc (`complete(_:)`), and with `.whileTyping` also after
+    /// Shows the view's choices on Esc or Control-Space, and with `.whileTyping` also after
     /// typing inside a command, environment name, label or citation key. Keyboard focus stays
     /// in the view: Up and Down move, Return or Tab accept, Esc closes and typing filters.
     /// A choice is never inserted without the user picking it.
@@ -378,6 +378,17 @@ public final class LaTeXTextView: NSTextView {
             return presentCompletionList(requested: true)
         }
         super.doCommand(by: selector)
+    }
+
+    /// Control-Space opens the list like Esc. macOS may reserve it for switching input
+    /// sources, in which case the view never receives it.
+    public override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if completionList != .off, modifiers == .control, event.charactersIgnoringModifiers == " ",
+           !hasMarkedText() {
+            return presentCompletionList(requested: true)
+        }
+        super.keyDown(with: event)
     }
 
     public override func mouseDown(with event: NSEvent) {

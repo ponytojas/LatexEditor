@@ -222,7 +222,7 @@ private final class ExampleController: NSObject, NSApplicationDelegate {
 
     \section{Try completion}
     % Type a command, environment name, reference or citation to see suggestions.
-    % Use Up and Down, then Return or Tab; Esc closes or reopens the list.
+    % Use Up and Down, then Return or Tab; Esc or Control-Space reopens the list.
 
     \begin{equation}\label{eq:pythagoras}
     a^2 + b^2 = c^2

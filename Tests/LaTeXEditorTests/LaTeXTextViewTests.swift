@@ -656,3 +656,27 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     view.doCommand(by: #selector(NSResponder.insertTab(_:)))
     #expect(view.string == "\\sec\t\nnext")
 }
+
+@MainActor
+@Test func controlSpaceOpensTheCompletionListWithoutInsertingASpace() throws {
+    let view = LaTeXTextView()
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = view
+    view.setSource("\\su")
+    view.setSelectedRange(NSRange(location: 3, length: 0))
+    func controlSpace() -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 0,
+                         windowNumber: window.windowNumber, context: nil, characters: "\u{0}",
+                         charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)!
+    }
+    view.completionList = .off
+    view.keyDown(with: controlSpace())
+    #expect(!view.isShowingCompletionList)
+
+    view.setSource("\\su")
+    view.setSelectedRange(NSRange(location: 3, length: 0))
+    view.completionList = .onRequest
+    view.keyDown(with: controlSpace())
+    #expect(view.isShowingCompletionList)
+    #expect(view.string == "\\su")
+}

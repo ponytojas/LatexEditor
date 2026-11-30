@@ -43,7 +43,8 @@ The first tagged release (0.1.0) will contain everything below.
     completion UI.
 - More editor options:
   - `completionList` (`.off`, `.onRequest`, `.whileTyping`): a built-in list
-    navigated from the keyboard, which never inserts a choice on its own;
+    navigated from the keyboard, which never inserts a choice on its own. It
+    opens with Esc, Option-Esc or Control-Space;
   - `completesDocumentDefinitions`;
   - `underlinesDiagnostics` and `diagnosticUnderlineColor`;
   - Tab to move through snippet stops;
