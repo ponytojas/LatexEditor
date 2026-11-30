@@ -4,7 +4,19 @@ Reusable LaTeX editing tools for Swift. `LaTeXCore` works with text snapshots an
 
 ## Getting started
 
-Add this checkout as a local Swift package dependency and select the `LaTeXCore` product. The package uses Swift tools 6.0 and targets macOS 13 or later.
+Add the package to your `Package.swift` and select the `LaTeXCore` product, plus `LaTeXEditor` for the AppKit view. The package uses Swift tools 6.0 and targets macOS 13 or later.
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/ponytojas/LatexEditor.git", from: "0.1.0"),
+],
+targets: [
+    .target(name: "MyApp", dependencies: [
+        .product(name: "LaTeXCore", package: "LatexEditor"),
+        .product(name: "LaTeXEditor", package: "LatexEditor"),
+    ]),
+]
+```
 
 ```swift
 import Foundation
