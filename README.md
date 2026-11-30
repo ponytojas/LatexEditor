@@ -76,6 +76,14 @@ also inserts `}`, an empty body line and
 Custom `LaTeXCommand` values can set `selectionInInsertedText`; the provider omits
 a command whose selection does not fit its text.
 
+The analysis also lists `definitions` (`\label` keys and `\bibitem` keys)
+and structural `diagnostics`: unclosed or unexpected braces, unclosed or
+unmatched environments, and literal environments that run to the end. Pass the
+current document's keys to completion with
+`LaTeXCompletionProvider(labels: analysis.labels, citationKeys: analysis.citationKeys)`.
+Checks are lexical: macros that redefine grouping or environments can produce
+findings that TeX accepts.
+
 Ranges and cursor offsets are measured in UTF-16 units. Use a result with the exact text snapshot passed to the API. Hosts own rendering, undo, persistence, and compilation.
 
 The core currently scans the whole document. It recognizes common LaTeX syntax and standard sectioning commands using lexical rules. Section titles retain LaTeX source syntax. Features that depend on macro expansion, custom category codes, or project-wide state require additional support.
@@ -96,7 +104,7 @@ func makeEditor() -> LaTeXTextView {
 }
 ```
 
-Embed the view as the document view of an `NSScrollView`. Use `onSectionsChanged` to get the current outline when subscribing and whenever its sections change. Use `onSourceChanged` to observe committed edits. Configure `colorForHighlight` and `completionProvider` to set the highlighting palette and completion catalogs. The host presents choices from `completions()` and applies a chosen edit with `applyCompletion(_:forSource:)`, passing the source snapshot used to present it. After the edit, the view selects the completion's `selectionInInsertedText`; `onSourceChanged` is delivered before that selection is set.
+Embed the view as the document view of an `NSScrollView`. Use `onSectionsChanged` to get the current outline when subscribing and whenever its sections change. `onDiagnosticsChanged` reports structure problems the same way. Use `onSourceChanged` to observe committed edits. Configure `colorForHighlight` and `completionProvider` to set the highlighting palette and completion catalogs. The host presents choices from `completions()` and applies a chosen edit with `applyCompletion(_:forSource:)`, passing the source snapshot used to present it. After the edit, the view selects the completion's `selectionInInsertedText`; `onSourceChanged` is delivered before that selection is set. The standard completion shortcut (Esc or Option-Esc) shows the same choices in the system completion list; browsing it leaves the text unchanged and choosing an item applies it as `applyCompletion` does. Set `completesDocumentDefinitions` to also offer the labels and `\bibitem` keys defined in the current source.
 
 The view uses TextKit 1 temporary layout attributes for highlighting. Its analysis runs on the main actor over the full current snapshot. Each view has its own undo history. Standard AppKit Undo and Redo act on the focused editor. Accepting a completion creates a separate undo step from the text already typed. Calling `setSource(_:)` clears that history when replacing the snapshot. Host apps own their window, persistence, and completion UI.
 
@@ -107,7 +115,7 @@ swift run LaTeXEditorExample
 swift run LaTeXEditorExample /path/to/article.tex
 ```
 
-Open a UTF-8 file with ⌘O or use the built-in sample. Jump to a heading from Sections, or place the caret in a command, environment name, reference label, or citation key and click Complete. The built-in sample supplies its own labels and citation keys. Edits in the example are in memory.
+Open a UTF-8 file with ⌘O or use the built-in sample. Jump to a heading from Sections or to a structure problem from the Problems menu. Place the caret in a command, environment name, reference label, or citation key, then press Esc or click Complete. Labels and citation keys come from the open document. Edits in the example are in memory.
 
 ## Development
 

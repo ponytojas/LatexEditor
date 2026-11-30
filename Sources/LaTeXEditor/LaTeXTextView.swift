@@ -31,6 +31,12 @@ public final class LaTeXTextView: NSTextView {
         didSet { cachedCompletions = nil }
     }
 
+    /// When true, completion also offers the `\label` and `\bibitem` keys defined in the
+    /// current source, after the provider's own labels and citation keys.
+    public var completesDocumentDefinitions = false {
+        didSet { cachedCompletions = nil }
+    }
+
     /// Delivered synchronously on subscription and when the outline changes, after committed
     /// edits (including undo and redo) or source replacement. Ranges use UTF-16 offsets in
     /// the delivered document snapshot. Composition defers delivery until it commits.
@@ -39,6 +45,15 @@ public final class LaTeXTextView: NSTextView {
     public var onSectionsChanged: (([LaTeXSection]) -> Void)? {
         didSet {
             lastReportedSections = nil
+            refreshAnalysis()
+        }
+    }
+
+    /// Delivered like `onSectionsChanged`: on subscription and whenever the structure
+    /// problems change. Ranges use UTF-16 offsets in the delivered document snapshot.
+    public var onDiagnosticsChanged: (([LaTeXDiagnostic]) -> Void)? {
+        didSet {
+            lastReportedDiagnostics = nil
             refreshAnalysis()
         }
     }
@@ -56,6 +71,7 @@ public final class LaTeXTextView: NSTextView {
     private let analyzer = LaTeXAnalyzer()
     private var lastReportedSource = ""
     private var lastReportedSections: [LaTeXSection]?
+    private var lastReportedDiagnostics: [LaTeXDiagnostic]?
     private var sourceRevision = 0
     private let highlightRenderer = HighlightRenderer()
     private var cachedAnalysis: (revision: Int, source: String, analysis: LaTeXAnalysis, codeUnits: [UInt16])?
@@ -172,10 +188,28 @@ public final class LaTeXTextView: NSTextView {
             highlightRenderer.update(codeUnits, highlights: analysis.highlights, layoutManager: layoutManager,
                                      highlightsEnabled: highlightsEnabled, colorForHighlight: colorForHighlight)
         }
+        let revision = sourceRevision
         if analysis.sections != lastReportedSections {
             lastReportedSections = analysis.sections
             onSectionsChanged?(analysis.sections)
         }
+        // A sections callback may replace the source; its own refresh reports the new state.
+        if revision == sourceRevision, analysis.diagnostics != lastReportedDiagnostics {
+            lastReportedDiagnostics = analysis.diagnostics
+            onDiagnosticsChanged?(analysis.diagnostics)
+        }
+    }
+
+    /// The analysis of the current source, reusing the cached result for this revision.
+    private func currentAnalysis() -> LaTeXAnalysis {
+        let source = string
+        if let cachedAnalysis, cachedAnalysis.revision == sourceRevision,
+           sameSnapshot(cachedAnalysis.source, source) {
+            return cachedAnalysis.analysis
+        }
+        let result = analyzer.analyzeForRendering(source)
+        cachedAnalysis = (sourceRevision, source, result.analysis, result.codeUnits)
+        return result.analysis
     }
 
     /// Compute choices for an insertion point. The host decides how to show them.
@@ -187,9 +221,49 @@ public final class LaTeXTextView: NSTextView {
            sameSnapshot(cachedCompletions.source, source) {
             return cachedCompletions.choices
         }
-        let choices = completionProvider.completions(in: source, atUTF16Offset: selection.location)
+        var provider = completionProvider
+        if completesDocumentDefinitions {
+            let analysis = currentAnalysis()
+            provider.labels = merged(provider.labels, analysis.labels)
+            provider.citationKeys = merged(provider.citationKeys, analysis.citationKeys)
+        }
+        let choices = provider.completions(in: source, atUTF16Offset: selection.location)
         cachedCompletions = (source, selection, choices)
         return choices
+    }
+
+    private func merged(_ first: [String], _ second: [String]) -> [String] {
+        var seen = Set(first)
+        return first + second.filter { seen.insert($0).inserted }
+    }
+
+    // MARK: System completion (Esc or Option-Esc)
+
+    /// The system completion list uses this view's choices. Choosing one applies it as
+    /// `applyCompletion(_:forSource:)` would; browsing the list does not change the text.
+    public override var rangeForUserCompletion: NSRange {
+        let choices = completions()
+        guard let range = choices.first?.replacementRange,
+              choices.allSatisfy({ $0.replacementRange == range }) else {
+            return NSRange(location: NSNotFound, length: 0)
+        }
+        return range
+    }
+
+    public override func completions(forPartialWordRange charRange: NSRange,
+                                     indexOfSelectedItem index: UnsafeMutablePointer<Int>) -> [String]? {
+        let choices = completions()
+        guard choices.first?.replacementRange == charRange else { return nil }
+        index.pointee = 0
+        return choices.map(\.label)
+    }
+
+    public override func insertCompletion(_ word: String, forPartialWordRange charRange: NSRange,
+                                          movement: Int, isFinal flag: Bool) {
+        guard flag, movement != NSCancelTextMovement,
+              let choice = completions().first(where: { $0.label == word && $0.replacementRange == charRange })
+        else { return }
+        applyCompletion(choice, forSource: string)
     }
 
     /// Apply a choice only if the source, insertion point and current provider still match.

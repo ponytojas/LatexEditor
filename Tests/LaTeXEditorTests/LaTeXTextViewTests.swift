@@ -445,3 +445,64 @@ private final class EditingDelegate: NSObject, NSTextViewDelegate {
     #expect(view.string == "  \\begin{itemize}\n  \n  \\end{itemize}")
     #expect(view.selectedRange() == NSRange(location: 20, length: 0))
 }
+
+@MainActor
+@Test func diagnosticsAreReportedOnSubscriptionAndChange() {
+    let view = LaTeXTextView()
+    view.setSource(#"\begin{itemize}"#)
+    var reports: [[LaTeXDiagnostic.Kind]] = []
+    view.onDiagnosticsChanged = { reports.append($0.map(\.kind)) }
+    #expect(reports == [[.unclosedEnvironment("itemize")]])
+    view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+    view.insertText(" x", replacementRange: view.selectedRange())
+    #expect(reports.count == 1)
+    view.insertText(#"\end{itemize}"#, replacementRange: view.selectedRange())
+    #expect(reports == [[.unclosedEnvironment("itemize")], []])
+}
+
+@MainActor
+@Test func documentDefinitionsExtendReferenceAndCitationCompletion() throws {
+    let view = LaTeXTextView()
+    view.completionProvider = LaTeXCompletionProvider(labels: ["host:label"])
+    let source = #"\label{sec:intro}\bibitem{doe2020} \ref{"#
+    view.setSource(source)
+    view.setSelectedRange(NSRange(location: source.utf16.count, length: 0))
+    #expect(view.completions().map(\.label) == ["host:label"])
+    view.completesDocumentDefinitions = true
+    #expect(view.completions().map(\.label) == ["host:label", "sec:intro"])
+    let choice = try #require(view.completions().first { $0.label == "sec:intro" })
+    #expect(view.applyCompletion(choice, forSource: source))
+    #expect(view.string == #"\label{sec:intro}\bibitem{doe2020} \ref{sec:intro"#)
+
+    let cite = #"\bibitem{doe2020} \cite{d"#
+    view.setSource(cite)
+    view.setSelectedRange(NSRange(location: cite.utf16.count, length: 0))
+    #expect(view.completions().map(\.label) == ["doe2020"])
+}
+
+@MainActor
+@Test func systemCompletionListsChoicesAndAppliesOnlyFinalSelection() throws {
+    _ = NSApplication.shared
+    let view = LaTeXTextView()
+    view.completionProvider = LaTeXCompletionProvider(commands: LaTeXCompletionProvider.snippetCommands)
+    view.setSource("😀 \\sub")
+    view.setSelectedRange(NSRange(location: 7, length: 0))
+    let range = view.rangeForUserCompletion
+    #expect(range == NSRange(location: 3, length: 4))
+    var index = -1
+    let words = try #require(view.completions(forPartialWordRange: range, indexOfSelectedItem: &index))
+    #expect(words == ["\\subsection", "\\subsubsection"])
+    #expect(index == 0)
+
+    view.insertCompletion("\\subsubsection", forPartialWordRange: range, movement: NSDownTextMovement, isFinal: false)
+    #expect(view.string == "😀 \\sub")
+    view.insertCompletion("\\subsection", forPartialWordRange: range, movement: NSCancelTextMovement, isFinal: true)
+    #expect(view.string == "😀 \\sub")
+    view.insertCompletion("\\subsection", forPartialWordRange: range, movement: NSReturnTextMovement, isFinal: true)
+    #expect(view.string == "😀 \\subsection{}")
+    #expect(view.selectedRange() == NSRange(location: 15, length: 0))
+
+    view.setSource("plain text")
+    view.setSelectedRange(NSRange(location: 5, length: 0))
+    #expect(view.rangeForUserCompletion.location == NSNotFound)
+}
